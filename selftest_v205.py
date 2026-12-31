@@ -708,8 +708,8 @@ def t_ui_polish_static():
     check("종목 코드 표시 제거 — maskCodes·fillRetPct · 표/로그에서 <span class=\"code\"> 제거 · 내부 data-code 유지 · 행위 로그는 표시만 마스킹",
           "function maskCodes(" in src and "function fillRetPct(" in src
           and 'const nmB = p =>' in src and 'class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>' in src
-          and 'class="l"><b>${esc(f.name||"—")}</b></td>' in src
-          and 'class="l"><b>${esc(r.name || "—")}</b></td>' in src
+          and 'class="l"><b>${esc(f.name||"")}</b></td>' in src
+          and 'class="l"><b>${esc(r.name || "")}</b></td>' in src
           and '<span class="code">' not in src
           and "data-code=\"${esc(p.code)}\"" in src and "data-code=\"${esc(f.code)}\"" in src
           and "const symShow = e.symbol ? maskCodes(String(e.symbol).trim()) : \"\";" in src, "")
@@ -2307,7 +2307,7 @@ def t_owner_feedback_1223_static():
     check("#5570·#5571·#5572·#5574 관심종목 현재가 색 — 전일대비 등락률과 같은 cls(chg) (플러스 빨강 · 마이너스 파랑 · 0 기본) · 실시간 갱신 때도 같은 클래스",
           '<div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">' in src
           and 'pb.className = (v.chg == null ? "zero" : cls(v.chg));' in src
-          and 'pb.textContent = v.pxv ? n(v.pxv) : "—";' in src, "")
+          and 'pb.textContent = v.pxv ? n(v.pxv) : "";' in src, "")
     check("#5577·#5578·#5580·#5595~#5599·#4784·#4785·#4789·#5360 관심종목 통합 전체 삭제 — 1개 목록 헤더 버튼(#btnClearWl·data-wl-clear=\"all\", 0종목 숨김) · 확인 모달·장문 안내 없이 클릭 즉시 실행 + 결과 토스트 · 서버 clear(all·swing·scalp · 보유 OPEN 종목 제외)",
           'id="btnClearWl" data-wl-clear="all"' in src
           and 'id="btnClearSwing"' not in src and 'id="btnClearScalp"' not in src
@@ -6146,8 +6146,8 @@ def t_fills_pnl_col_width_6094():
     check("#6757 체결내역 모드 열 삭제 — 모드 배지(mode-chip)·modeChipShort 없음 · 모드 필터용 data-mode 유지 · 빈 행 colspan 8",
           "mode-chip" not in rf and "modeChipShort" not in rf and 'data-mode="${esc(fmd(f))}"' in rf
           and 'colspan="8"' in rf, "")
-    check("#6094 매수 행 손익 `—` 표시는 그대로(의도된 설계) · 매도 행만 signedWon(f.pnl)",
-          'f.side==="sell"?signedWon(f.pnl):"—"' in rf, "")
+    check("#6094·#6831 매수 행 손익 빈 칸(플레이스홀더 없음) · 매도 행만 signedWon(f.pnl)",
+          'f.side==="sell"?signedWon(f.pnl):""' in rf and 'signedWon(f.pnl):"—"' not in rf, "")
     check("#6094·#6757·#6830 좁은 화면 CSS — 1800px 이하 체결내역·미체결내역 11px 본문·좁은 여백(일자별 표 #retList 와 같은 방식) · 모드 배지 전용 규칙 제거 · 1800px 이하 일시 칸 10px·자간 -.2px · 칩/배지 11px",
           "#fillTable .mode-chip" not in src and "#fillTable tbody td{font-size:11px}" in src
           and "#unfTable tbody td{font-size:11px}" in src
@@ -6167,8 +6167,8 @@ def t_fills_pnl_col_width_6094():
     hm = re.search(r"<thead><tr>(.*?)</tr></thead>", rf)
     hths = re.findall(r"<th[^>]*>(.*?)</th>", hm.group(1)) if hm else []
     order_keys = ['stratChip(f.strategy || rowStrategy(f.code, f.reason)',
-                  'class="c-ctr fill-dt" title="${esc(fullTs || String(f.trade_date || ""))}">${esc(dtTxt)}', 'esc(f.side_label)', 'esc(f.name||"—")',
-                  '${n(f.qty)}주', '${won(f.price)}', '${won(f.amount)}', 'f.side==="sell"?signedWon(f.pnl):"—"']
+                  'class="c-ctr fill-dt" title="${esc(fullTs || String(f.trade_date || ""))}">${esc(dtTxt)}', 'esc(f.side_label)', 'esc(f.name||"")',
+                  '${n(f.qty)}주', '${won(f.price)}', '${won(f.amount)}', 'f.side==="sell"?signedWon(f.pnl):""']
     order_pos = [rf.find(k) for k in order_keys]
     check("#6640·#6757·#6830 체결내역 열 순서 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익` (모드 열 없음) · colgroup 폭(12·17.2·7.4·13.5·7.6·11.8·15.2·15.3%) · 데이터 셀 순서 일치 · 일시는 fillDtFull 전체 표기",
           hths == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"]
@@ -6224,7 +6224,7 @@ def t_fills_pnl_col_width_6094():
     hum = re.search(r"<thead><tr>(.*?)</tr></thead>", ru)
     huths = re.findall(r"<th[^>]*>(.*?)</th>", hum.group(1)) if hum else []
     uorder_keys = ['stratChip(o.strategy || rowStrategy(o.code, o.note)',
-                   'title="${esc(tsTip)}"', '${side}', 'esc(o.name || "—")',
+                   'title="${esc(tsTip)}"', '${side}', 'esc(o.name || "")',
                    '${qtyTxt}', 'won(Math.round(Number(o.price) || 0))', 'unf-cancel']
     uorder_pos = [ru.find(k) for k in uorder_keys]
     check("#6757·#6830 미체결내역 열 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 주문가 | 취소` (모드 열 없음) · colgroup 7열 합 100% · 일시 23.4%(YYYY-MM-DD HH:MM) · 종목 22.2% · 주문가 15.6% · 취소 9.9% · 데이터 셀 순서 일치 · 모드 배지 없음 · data-mode 유지 · 빈 행 colspan 7",

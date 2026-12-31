@@ -16139,13 +16139,13 @@ function bindSegSelects(root){
   });
 }
 bindSegSelects();
-function n(v, d=0){ if(v==null||v===""||isNaN(v)) return "—"; return Number(v).toLocaleString("ko-KR",{minimumFractionDigits:d,maximumFractionDigits:d}); }
-function won(v){ return (v==null||v==="") ? "—" : n(v)+"원"; }
+function n(v, d=0){ if(v==null||v===""||isNaN(v)) return ""; return Number(v).toLocaleString("ko-KR",{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function won(v){ return (v==null||v==="") ? "" : n(v)+"원"; }
 /* #6016: 거래대금 억 표기 — 반올림 정수 + 천 단위 콤마 (42.7억 → 43억) */
 function eok(v){ if(v==null||v==="") return "—"; return Math.round(Number(v)/1e8).toLocaleString("ko-KR")+"억"; }
-function pct(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+x.toFixed(2)+"%"; }
+function pct(v){ if(v==null||v==="") return ""; const x=Number(v); return (x>0?"+":"")+x.toFixed(2)+"%"; }
 function cls(v){ if(v==null||v==="") return "zero"; const x=Number(v); return x>0?"up":(x<0?"down":"zero"); }
-function signedWon(v){ if(v==null||v==="") return "—"; const x=Number(v); return (x>0?"+":"")+n(x)+"원"; }
+function signedWon(v){ if(v==null||v==="") return ""; const x=Number(v); return (x>0?"+":"")+n(x)+"원"; }
 function toast(msg, bad, action){ const t=$("toast");
   if (action && action.label){
     /* #3537: 토스트 안 [취소] 같은 동작 버튼(예: 방금 접수한 미체결 주문 취소) */
@@ -17527,8 +17527,8 @@ function renderPositions(s){
     return;
   }
   const md = String((s.mode || mode || "dry"));
-  const op = p => p.opened_date ? p.opened_date.slice(4,6)+"."+p.opened_date.slice(6,8) : "—";
-  /* #4362: 수익률·수익금액 — 서버 ret_pct·pnl_amount 우선, 없으면 현재가·평단으로 계산(시세가 없으면 —) */
+  const op = p => p.opened_date ? p.opened_date.slice(4,6)+"."+p.opened_date.slice(6,8) : "";
+  /* #4362: 수익률·수익금액 — 서버 ret_pct·pnl_amount 우선, 없으면 현재가·평단으로 계산(시세가 없으면 빈 칸) */
   const pret = p => (p.ret_pct != null && p.ret_pct !== "") ? Number(p.ret_pct)
     : ((p.current != null && Number(p.avg_price) > 0) ? (Number(p.current) / Number(p.avg_price) - 1) * 100 : null);
   const pamt = p => (p.pnl_amount != null && p.pnl_amount !== "") ? Number(p.pnl_amount)
@@ -17539,7 +17539,7 @@ function renderPositions(s){
       + `<button class="ca-rel" data-code="${esc(p.code)}" data-name="${esc(p.name || "")}" data-mode="${esc(normMode(p.mode || md))}" title="이 종목의 권리 보류를 수동 해제하고 정상 매매로 복귀">[예외 해제]</button>`
     : "";
   /* 보류 종목만 배지·버튼을 붙이고, 보류가 아닌 행은 예전과 완전히 같은 셀을 쓴다 · #3828 평가가 폴백 배지는 해당 종목에만 · #5728 호가·캐시 기준은 툴팁만 */
-  const nmB = p => evalBasisNote(p) ? `<b title="${esc(evalBasisNote(p))}">${esc(p.name||"—")}</b>` : `<b>${esc(p.name||"—")}</b>`;
+  const nmB = p => evalBasisNote(p) ? `<b title="${esc(evalBasisNote(p))}">${esc(p.name||"")}</b>` : `<b>${esc(p.name||"")}</b>`;
   const nameCell = p => p.corp_action_hold
     ? `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}${caBadge(p)}</td>`
     : `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>`;
@@ -17794,7 +17794,7 @@ function leftRowValues(r, posMap){
   const chg = (q && q.change_pct != null) ? q.change_pct : null;
   const trv = (q && q.tr_value) ? q.tr_value : (r.avg_tr || null);   // 당일 대금이 없으면 20일 평균 대금
   /* #6016: 거래대금은 소수점 없이 반올림 정수 억 단위 + 천 단위 콤마 (42.7억 → 43억 · 4,721억) */
-  const trTxt = trv ? Math.round(trv / 1e8).toLocaleString("ko-KR") : "—";
+  const trTxt = trv ? Math.round(trv / 1e8).toLocaleString("ko-KR") + "억" : "";
   return {pxv, priceLabel, chg, trTxt};
 }
 /* #2373·#2374: 3초 갱신마다 왼쪽 관심종목 DOM 을 통째로 갈아엎지 않기 위한 구조 서명(종목·상태·배지·사유 등) */
@@ -17820,11 +17820,11 @@ function leftRowHtml(r, posMap){
     : "";
   return `<div class="lrow${CH.symbol === r.code ? " sel" : ""}${r._kind === "q" ? " buyable" : ""}${bd ? " has-badge" : ""}" data-code="${esc(r.code)}" data-px="${pxv || ""}">
       <div class="l-name">
-        <b><span class="l-nm">${esc(r.name || "—")}${limitUpBadge(chg)}</span></b>${badgeLine}
+        <b><span class="l-nm">${esc(r.name || "")}${limitUpBadge(chg)}</span></b>${badgeLine}
       </div>
-      <div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">${pxv ? n(pxv) : "—"}</b></div>
-      <div class="l-chg ${chg == null ? "zero" : cls(chg)}">${chg == null ? "—" : pct(chg)}</div>
-      <div class="l-mult">${trTxt}억</div>
+      <div class="l-px"><b class="${chg == null ? "zero" : cls(chg)}">${pxv ? n(pxv) : ""}</b></div>
+      <div class="l-chg ${chg == null ? "zero" : cls(chg)}">${chg == null ? "" : pct(chg)}</div>
+      <div class="l-mult">${trTxt}</div>
       <button class="lx" data-del="${esc(r.code)}" title="관심종목 삭제">삭제</button>
     </div>`;
 }
@@ -17872,7 +17872,7 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
       if (!el || el.dataset.code !== r.code) return;
       const v = leftRowValues(r, posMap);
       const pb = el.querySelector(".l-px b"); if (pb){
-        pb.textContent = v.pxv ? n(v.pxv) : "—";
+        pb.textContent = v.pxv ? n(v.pxv) : "";
         // #5570·#5571·#5572·#5574: 관심종목 현재가 색 = 전일대비 등락률과 동일(플러스 빨강 · 마이너스 파랑 · 0 기본)
         pb.className = (v.chg == null ? "zero" : cls(v.chg));
       }
@@ -17886,8 +17886,8 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
       if (v.pxv) el.dataset.px = String(v.pxv);
       const ps = el.querySelector(".l-px span"); if (ps) ps.textContent = v.priceLabel;
       const chgEl = el.querySelector(".l-chg");
-      if (chgEl){ chgEl.className = "l-chg " + (v.chg == null ? "zero" : cls(v.chg)); chgEl.textContent = v.chg == null ? "—" : pct(v.chg); }
-      const tm = el.querySelector(".l-mult"); if (tm) tm.textContent = v.trTxt + "억";
+      if (chgEl){ chgEl.className = "l-chg " + (v.chg == null ? "zero" : cls(v.chg)); chgEl.textContent = v.chg == null ? "" : pct(v.chg); }
+      const tm = el.querySelector(".l-mult"); if (tm) tm.textContent = v.trTxt;
       const nm = el.querySelector(".l-name b .l-nm") || el.querySelector(".l-name b");
       if (nm){
         const oldLim = nm.querySelector(".lim-up");
@@ -18019,11 +18019,11 @@ function renderFills(s){
       <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"))}</td>
       <td class="c-ctr fill-dt" title="${esc(fullTs || String(f.trade_date || ""))}">${esc(dtTxt)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
-      <td class="l"><b>${esc(f.name||"—")}</b></td>
+      <td class="l"><b>${esc(f.name||"")}</b></td>
       <td class="num">${n(f.qty)}주</td>
       <td class="num">${won(f.price)}</td>
       <td class="num">${won(f.amount)}</td>
-      <td class="num ${f.side==="sell"?cls(f.pnl):"zero"}">${f.side==="sell"?signedWon(f.pnl):"—"}</td>
+      <td class="num ${f.side==="sell"?cls(f.pnl):"zero"}">${f.side==="sell"?signedWon(f.pnl):""}</td>
     </tr>`;
   }).join("") + `</tbody></table>`;
   const tbl = wrap.querySelector("#fillTable");
@@ -18061,9 +18061,9 @@ function renderUnfilled(s){
                  `주문 ${n(o.qty)}주`, (Number(o.filled) > 0 ? `체결 ${n(o.filled)}주` : ""), `잔량 ${n(rem)}주`].filter(Boolean).join(" · ");
     return `<tr class="unf-tr" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="${esc(tip)}">
       <td class="c-ctr">${stratChip(o.strategy || rowStrategy(o.code, o.note), o.strategy_name || strategyNameFor(o, o.side, o.strategy === "scalp" ? "scalp" : "swing"), (isSell ? "매도 전략" : "매수 전략"))}</td>
-      <td class="c-ctr fill-dt" title="${esc(tsTip)}">${esc(dtTxt || "—")}</td>
+      <td class="c-ctr fill-dt" title="${esc(tsTip)}">${esc(dtTxt)}</td>
       <td class="c-ctr">${side}</td>
-      <td class="l"><b>${esc(o.name || "—")}</b></td>
+      <td class="l"><b>${esc(o.name || "")}</b></td>
       <td class="num" title="${esc(tip)}">${qtyTxt}</td>
       <td class="num">${won(Math.round(Number(o.price) || 0))}</td>
       <td class="c-ctr"><button type="button" class="btn ghost xs unf-cancel" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="이 미체결 주문을 취소합니다">취소</button></td>
@@ -18091,7 +18091,7 @@ function renderSymbolPnl(s){
   wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody>` + rows.map(r => `
     <tr class="pnl-tr clickable" data-code="${esc(r.code)}" data-mode="${esc(pmd(r))}">
       <td class="c-ctr"><span class="mode-chip mode-${esc(pmd(r))}">${esc(modeChipLabel(pmd(r)))}</span></td>
-      <td class="l"><b>${esc(r.name || "—")}</b></td>
+      <td class="l"><b>${esc(r.name || "")}</b></td>
       <td class="c-ctr">${stratChip(r.strategy || rowStrategy(r.code, ""), (r.strategy_names && r.strategy_names.length ? r.strategy_names.join(" · ") : strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing")), "매도 전략")}</td>
       <td class="num">${r.trades}건</td>
       <td class="c-ctr"><b class="up">${r.wins}</b> / <b class="down">${r.losses}</b></td>
@@ -20114,7 +20114,7 @@ function chPaint(items){
   if (!CHS.items.length){ h.innerHTML = `<div class="wl-empty">맞는 종목이 없습니다.</div>`; h.hidden = false; return; }
   const have = new Set(((watchlist && watchlist.symbols) || []).map(s => s.code));
   h.innerHTML = CHS.items.map((it, i) => `<div class="wl-item" data-i="${i}">
-      ${marketBadge(it.market)}<b>${esc(it.name || "—")}</b>
+      ${marketBadge(it.market)}<b>${esc(it.name || "")}</b>
       <span class="add">${have.has(it.code) ? "관심종목" : "차트 열기"}</span></div>`).join("");
   h.hidden = false;
   h.querySelectorAll(".wl-item").forEach(el => { el.onclick = () => chOpen(CHS.items[Number(el.dataset.i)]); });
@@ -22311,7 +22311,7 @@ function paintMarkerBubble(h){
   const isTri = h.kind === "tri";
   let html;
   if (isTri){
-    /* 삼각형(▲/▼) 호버 창 — 제목 매수(빨강)/매도(파랑) + 표: 시각 | 체결가 | 주문 | 체결 | 남음 | 비고 (없는 필드는 —, 전량 체결은 완료)
+    /* 삼각형(▲/▼) 호버 창 — 제목 매수(빨강)/매도(파랑) + 표: 시각 | 체결가 | 주문 | 체결 | 남음 | 비고 (없는 필드는 빈 칸, 전량 체결은 완료)
        #6675~#6679: `조건` → `비고` 로 이름을 바꾸고 `남음` 뒤로 옮긴다. 비고는 일반 체결 `체결`, 정정 체결 `매수/매도 00호가 > 매수/매도 00호가`만 —
        수동 체결의 `수동 매수/매도` 배지·가격·수량 중복은 걸러 낸다(자동 전략 체결은 전략명 배지를 남긴다). */
     const body = rows.map(it => {
@@ -22328,13 +22328,13 @@ function paintMarkerBubble(h){
       const fq = hasFq ? Number(it.filled_qty) : null;
       const rm = (it.remain_qty != null && it.remain_qty !== "" && isFinite(Number(it.remain_qty))) ? Number(it.remain_qty)
                : ((oq != null && fq != null) ? Math.max(0, oq - fq) : null);
-      const oqTxt = oq != null ? px(oq) : "—";
-      const fqTxt = fq != null ? px(fq) : "—";
-      const remHtml = rm == null ? `<td>—</td>`
+      const oqTxt = oq != null ? px(oq) : "";
+      const fqTxt = fq != null ? px(fq) : "";
+      const remHtml = rm == null ? `<td></td>`
         : (rm > 0 ? `<td class="rem-part" title="일부 체결 · 남은 수량 ${rm}주">일부 · 남음 ${px(rm)}</td>` : `<td class="rem-done">완료</td>`);
-      const pxTxt = it.price != null && it.price !== "" && isFinite(Number(it.price)) ? px(Math.round(Number(it.price))) : "—";
+      const pxTxt = it.price != null && it.price !== "" && isFinite(Number(it.price)) ? px(Math.round(Number(it.price))) : "";
       return `<tr>` +
-        `<td>${esc(tm || "—")}</td>` +
+        `<td>${esc(tm || "")}</td>` +
         `<td>${esc(pxTxt)}</td>` +
         `<td>${esc(oqTxt)}</td>` +
         `<td>${esc(fqTxt)}</td>` +
@@ -22990,7 +22990,7 @@ function paintWlResults(items, q, msg){
   if (!items.length){ host.innerHTML = `<div class="wl-empty">「${esc(q)}」와 맞는 종목이 없습니다.<br>종목명을 더 적어 보세요.</div>`; return; }
   const have = new Set(((watchlist && watchlist.symbols) || []).map(s => s.code));
   host.innerHTML = items.map((it, i) => `<div class="wl-item${i === 0 ? " on" : ""}" data-i="${i}" data-code="${esc(it.code)}">
-      ${marketBadge(it.market)}<b>${esc(it.name || "—")}</b>
+      ${marketBadge(it.market)}<b>${esc(it.name || "")}</b>
       <span class="add${have.has(it.code) ? " have" : ""}">${have.has(it.code) ? "이미 있음" : "+ 추가"}</span>
     </div>`).join("");
   host.querySelectorAll(".wl-item").forEach(el => { el.onclick = () => addSearchedSymbol(WLS.items[Number(el.dataset.i)]); });
@@ -23458,7 +23458,7 @@ function renderMyOrders(data){
       const st = `<span class="mord-st ${mordStCls(o.status)}">${esc(o.status)}</span>`;
       const fillTxt = o.status === "접수" ? `0 / ${n(o.qty)}` : `${n(o.filled)} / ${n(o.remaining)}`;
       const tip = [o.odno ? "주문번호 " + o.odno : "", o.note || "", o.fail_text || ""].filter(Boolean).join(" · ");
-      return `<tr class="mord-tr clickable" data-code="${esc(o.code || "")}" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr mord-src">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "—")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
+      return `<tr class="mord-tr clickable" data-code="${esc(o.code || "")}" data-odno="${esc(o.odno_key || o.odno || "")}" title="${esc(maskCodes(tip))}"><td class="c-ctr">${esc(ts)}</td><td class="c-ctr mord-src">${src}</td><td class="c-ctr">${side}</td><td class="l">${esc(o.name || "")}</td><td class="num">${n(o.qty)}주</td><td class="num">${fillTxt}</td><td class="num">${n(Math.round(o.price || 0))}</td><td class="c-ctr">${st}</td></tr>`;
     }).join("") + `</tbody></table>`;
   wrap.querySelectorAll("#myOrdTable .mord-tr[data-code]").forEach(el => {
     if (el.dataset.code) el.onclick = () => selectSymbol(el.dataset.code);
@@ -26295,7 +26295,7 @@ function bucketRows(period, data){
     const map = new Map();
     fills.forEach(f => {
       if ((f.trade_date || "") !== lastDate) return;
-      const e = map.get(f.code) || {name: f.name || "—", code: f.code, trades: 0, pnl: 0, sell: 0};
+      const e = map.get(f.code) || {name: f.name || "", code: f.code, trades: 0, pnl: 0, sell: 0};
       if (f.side === "sell"){
         e.trades += 1; e.pnl += Number(f.pnl || 0); e.sell += Number(f.amount || 0);
       }
@@ -26357,7 +26357,7 @@ function paintBucketList(listId, headId, period, data){
     host.innerHTML = `<table class="dt dock-table" id="retTable">${th}<tbody>` + rows.map(r => `
       <tr class="ret-tr${r.code ? " clickable" : ""}"${r.code ? ` data-code="${esc(r.code)}" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}>
         <td class="l"><b>${esc(r.label)}</b></td>
-        <td class="c-ctr">${r.strategy ? stratChip(r.strategy, r.strategy_name || strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing"), "매도 전략") : "—"}</td>
+        <td class="c-ctr">${r.strategy ? stratChip(r.strategy, r.strategy_name || strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing"), "매도 전략") : ""}</td>
         <td class="num">${n(r.trades)}건</td>
         <td class="num ${cls(r.pnl)}">${signedWon(r.pnl)}</td>
         <td class="num ${cls(r.ret)}">${pct(r.ret)}</td>
@@ -26382,7 +26382,7 @@ function paintBucketList(listId, headId, period, data){
     const main = `
     <tr class="ret-tr${canXp ? " xp-row" : ""}${open ? " xp-open" : ""}"${canXp ? ` data-xk="${esc(xk)}" tabindex="0" aria-expanded="${open ? "true" : "false"}"` : ""}>
       <td class="l day-col">${canXp ? `<span class="xp-ic" aria-hidden="true">${open ? "▾" : "▸"}</span> ` : ""}<b>${esc(r.label)}</b></td>
-      <td class="l day-syms"${symTip ? ` title="${esc(symTip)}"` : ""}>${symTxt ? esc(symTxt) : `<span class="dim">-</span>`}</td>
+      <td class="l day-syms"${symTip ? ` title="${esc(symTip)}"` : ""}>${symTxt ? esc(symTxt) : ""}</td>
       <td class="num">${n(r.trades)}건</td>
       <td class="num ${cls(r.pnl_swing)}">${signedWon(r.pnl_swing)}</td>
       <td class="num ${cls(r.pnl_scalp)}">${signedWon(r.pnl_scalp)}</td>
@@ -26393,7 +26393,7 @@ function paintBucketList(listId, headId, period, data){
     const detRows = canXp ? det.map(d => `
     <tr class="ret-det" data-xk="${esc(xk)}"${open ? "" : " hidden"}>
       <td class="d-sp"></td>
-      <td class="l d-sym">${esc(d.name || d.code || "—")}</td>
+      <td class="l d-sym">${esc(d.name || d.code || "")}</td>
       <td class="num">${n(d.trades)}건</td>
       <td class="num ${cls(d.pnl_swing)}">${signedWon(d.pnl_swing)}</td>
       <td class="num ${cls(d.pnl_scalp)}">${signedWon(d.pnl_scalp)}</td>
@@ -26672,7 +26672,7 @@ function renderCompareTable(){
       // #6830: 범례 칩 줄을 없애고 서랍 표의 각 행 앞 색상선+체크박스로 선 표시를 켜고 끈다
       return `<tr class="rl-row${on ? "" : " off"}"><td class="rl-ck"><label title="${esc(g.label)} 선 ${on ? "끄기" : "켜기"}"><input type="checkbox" data-rlck="${esc(g.id)}" ${on ? "checked" : ""}><i style="background:${RET_COLORS[g.id] || "#8f7bff"}"></i></label></td>` +
         `<td class="txt">${esc(g.label)}</td><td class="num ${cls(sm.return_pct)}">${pct(sm.return_pct || 0)}</td>` +
-        `<td class="num">${sm.trades ? n(sm.win_rate || 0, 1) + "%" : "—"}</td>` +
+        `<td class="num">${sm.trades ? n(sm.win_rate || 0, 1) + "%" : ""}</td>` +
         `<td class="num ${cls(sm.pnl_total)}">${signedWon(sm.pnl_total || 0)}</td><td class="num">${n(sm.trades || 0)}건</td></tr>`;
     }).join("");
     host.innerHTML = `<table class="dt cmp-table"><thead><tr><th class="txt">표시</th><th class="txt">전략 그룹</th><th class="num">수익률</th><th class="num">승률</th><th class="num">실현손익</th><th class="num">체결</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -26693,7 +26693,7 @@ function renderCompareTable(){
     const s = m.summary || {};
     return `<tr><td class="txt">${esc(m.label)}${m.account_label ? ` <span style="color:#5f6b78">· ${esc(m.account_label)}</span>` : ""}</td>` +
       `<td class="num ${cls(s.return_pct)}">${pct(s.return_pct)}</td>` +
-      `<td class="num">${s.trades ? n(s.win_rate || 0, 1) + "%" : "—"}</td>` +
+      `<td class="num">${s.trades ? n(s.win_rate || 0, 1) + "%" : ""}</td>` +
       `<td class="num ${cls(s.pnl_total)}">${signedWon(s.pnl_total || 0)}</td>` +
       `<td class="num">${n(s.trades || 0)}건</td></tr>`;
   }).join("");
@@ -27041,7 +27041,7 @@ function renderMinuteSummary(){
   } else {
     body.innerHTML = rows.map(it => {
       const gap = Number(it.missing_days || 0) > 0;
-      const range = it.first_date ? `${esc(it.first_date)} ~ ${esc(it.last_date)}` : "—";
+      const range = it.first_date ? `${esc(it.first_date)} ~ ${esc(it.last_date)}` : "";
       const tip = gap ? (it.missing_dates || []).join(", ") : "";
       const tsTip = `${it.first_ts || ""} ~ ${it.last_ts || ""}`;
       return `<tr class="msum-row${gap ? " msum-row-gap" : ""}" data-code="${esc(it.code || "")}">`
@@ -27050,7 +27050,7 @@ function renderMinuteSummary(){
         + `<td class="dd-num">${n(it.bars_5m || 0)}봉</td>`
         + `<td class="dd-ts" title="${esc(tsTip)}">${range}</td>`
         + `<td class="dd-num" title="모은 거래일 / 기준일(전체 최신 거래일)까지 거래일 · 주말·휴장일 제외">${n(it.days || 0)}/${n(it.expected_days || it.days || 0)}일</td>`
-        + `<td class="msum-gap-cell">${gap ? `<span class="msum-gap" title="${esc(tip)}">${esc(msumMissingLabel(it))}</span>` : `<span class="msum-ok">—</span>`}</td>`
+        + `<td class="msum-gap-cell">${gap ? `<span class="msum-gap" title="${esc(tip)}">${esc(msumMissingLabel(it))}</span>` : `<span class="msum-ok"></span>`}</td>`
         + `</tr>`;
     }).join("");
   }
@@ -27147,16 +27147,16 @@ function renderDownloadLog(){
       const ts = esc(it.ts || "");
       const tsHtml = ts.includes(" ") ? `<span class="dd-d">${esc(ts.slice(0,10))}</span><span class="dd-t">${esc(ts.slice(11))}</span>` : ts;
       return `<tr class="ddlog-row${it.status === "fail" ? " dd-row-fail" : ""}" data-log-id="${esc(String(it.id || ""))}">`
-        + `<td class="dd-ts" data-sort-value="${ts}">${tsHtml || "—"}</td>`
+        + `<td class="dd-ts" data-sort-value="${ts}">${tsHtml || ""}</td>`
         + `<td data-sort-value="${kl}"><span class="dd-kind k-${k}">${kl}</span></td>`
         + `<td data-sort-value="${esc(it.code || "")}">${esc(it.code || "전체")}</td>`
-        + `<td class="dd-name" data-sort-value="${nm}" title="${nm}">${nm || "—"}</td>`
-        + `<td class="dd-tf" data-sort-value="${esc(it.tf || "")}" title="${esc(it.tf || "")}">${esc(it.tf || "—")}</td>`
+        + `<td class="dd-name" data-sort-value="${nm}" title="${nm}">${nm || ""}</td>`
+        + `<td class="dd-tf" data-sort-value="${esc(it.tf || "")}" title="${esc(it.tf || "")}">${esc(it.tf || "")}</td>`
         + `<td data-sort-value="${sl}"><span class="dd-st s-${st}">${sl}</span>${dup ? ' <span class="dd-dup">이미 받음</span>' : ""}</td>`
         + `<td class="dd-num" data-sort-value="${Number(it.rows || 0)}">${n(it.rows || 0)}</td>`
         + `<td class="dd-num" data-sort-value="${Number(it.duration_ms || 0)}">${ddlogDurSec(it.duration_ms)}</td>`
-        + `<td data-sort-value="${dup ? 1 : 0}">${dup ? "예" : "—"}</td>`
-        + `<td class="dd-reason" data-sort-value="${rs}" title="${rs}">${rs || "—"}</td></tr>`;
+        + `<td data-sort-value="${dup ? 1 : 0}">${dup ? "예" : ""}</td>`
+        + `<td class="dd-reason" data-sort-value="${rs}" title="${rs}">${rs || ""}</td></tr>`;
     }).join("");
   }
   const all = (DDLOG.items || []).length;
@@ -27357,7 +27357,7 @@ function authActLabel(e){
 }
 function authDeviceLabel(ua){
   const low = String(ua || "").toLowerCase();
-  if (!low.trim()) return "—";
+  if (!low.trim()) return "";
   let os = "기타 OS";
   if (low.includes("android")) os = "Android";
   else if (low.includes("iphone")) os = "iPhone";
@@ -27380,7 +27380,7 @@ function authEndReasonLabel(reason){
   if (r === "replaced") return "새 로그인으로 교체";
   if (r === "expired") return "만료";
   if (r === "session_end") return "세션 종료";
-  return reason || "—";
+  return reason || "";
 }
 function paintAuthSessions(r, append){
   const rows = (r && r.sessions) || [];
@@ -27413,14 +27413,14 @@ function paintAuthSessions(r, append){
   body.innerHTML = AUTH_SESS.map(s => {
     const same = !!(s.active && nameCount[s.name] > 1);
     const reasonTxt = !s.active && s.end_reason ? ` <span class="auth-reason" title="종료 사유">· ${esc(authEndReasonLabel(s.end_reason))}</span>` : "";
-    const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : `${esc(s.ended_at || "—")}${reasonTxt}`;
-    const devTitle = (s.ua || "—") + (same ? ` · 같은 이름으로 동시 접속 ${nameCount[s.name]}명` : "");
+    const ended = s.active ? `<span style="color:#86bfa8">접속 중</span>` : `${esc(s.ended_at || "")}${reasonTxt}`;
+    const devTitle = (s.ua || "") + (same ? ` · 같은 이름으로 동시 접속 ${nameCount[s.name]}명` : "");
     return `<tr data-sid="${esc(s.sid)}" data-seq="${esc(String(s.seq || ""))}" class="${s.sid === AUTH_SEL_SID ? "sel" : ""}" title="${esc(s.role || "")}${same ? " · 같은 이름 " + nameCount[s.name] + "명 접속 중" : ""}">
-      <td title="${esc(s.name || "—")}">${esc(s.name || "—")}</td>
-      <td title="${esc(s.ip || "—")}">${esc(s.ip || "—")}</td>
+      <td title="${esc(s.name || "")}">${esc(s.name || "")}</td>
+      <td title="${esc(s.ip || "")}">${esc(s.ip || "")}</td>
       <td class="ctr auth-dev" title="${esc(devTitle)}">${esc(authDeviceLabel(s.ua))}</td>
-      <td class="auth-started" title="${esc(s.started_at || "—")}">${esc(s.started_at || "—")}</td>
-      <td class="ctr auth-ended" title="${esc(s.active ? "접속 중" : (s.ended_at || "—"))}">${ended}</td>
+      <td class="auth-started" title="${esc(s.started_at || "")}">${esc(s.started_at || "")}</td>
+      <td class="ctr auth-ended" title="${esc(s.active ? "접속 중" : (s.ended_at || ""))}">${ended}</td>
     </tr>`;
   }).join("");
   body.querySelectorAll("tr[data-sid]").forEach(tr => { tr.onclick = () => openAuthActivity(tr.dataset.sid); });
@@ -27524,13 +27524,13 @@ function renderAuthActivity(){
   if (!rows.length){ body.innerHTML = `<tr class="empty-row"><td colspan="5">이 접속자의 세부 행위 기록이 아직 없습니다.</td></tr>`; return; }
   body.innerHTML = rows.map(e => {
     /* #3394~#3397·#3414: 접속·행위 로그 원본은 그대로 두고 화면 표시에서만 종목 코드 토큰을 가립니다 */
-    const btn = esc(maskCodes(e.button || e.action || "—"));
+    const btn = esc(maskCodes(e.button || e.action || ""));
     const head = authActLabel(e);
     const detail = e.detail ? ` <span style="color:#8f9aa7">· ${esc(maskCodes(e.detail))}</span>` : "";
     const symShow = e.symbol ? maskCodes(String(e.symbol).trim()) : "";
     return `<tr data-sort-ts="${esc(e.ts || "")}" data-seq="${esc(String(e.seq || ""))}" title="${esc(maskCodes((e.screen || "") + " · " + (e.button || "") + (e.detail ? " · " + e.detail : "")))}">
-        <td>${esc(e.ts || "—")}</td><td>${esc(e.name || "—")}</td><td>${esc(e.screen || "—")}</td>
-        <td><b>${esc(head)}</b> · ${btn}${detail}</td><td>${esc(symShow || "—")}</td></tr>`;
+        <td>${esc(e.ts || "")}</td><td>${esc(e.name || "")}</td><td>${esc(e.screen || "")}</td>
+        <td><b>${esc(head)}</b> · ${btn}${detail}</td><td>${esc(symShow || "")}</td></tr>`;
   }).join("");
   try { if (typeof tsortApplyKey === "function") tsortApplyKey("auth_activity"); } catch(e){}
 }
@@ -27609,7 +27609,7 @@ const STAFF_ACC = {data: null, draft: {}, busy: false, again: false};
 function staffDtHtml(s){
   /* #6790: 허용목록 날짜·기기표시 잘림(…) 완화 — 날짜와 시각을 두 줄로 나눠 보여 준다(정렬은 data-sort-value 원문 기준) */
   const t = String(s || "").trim();
-  if (!t) return "—";
+  if (!t) return "";
   const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/.exec(t);
   if (!m) return esc(t);
   return `<span class="staff-dt"><span class="staff-d">${esc(m[1])}</span><span class="staff-t">${esc(m[2])}</span></span>`;
@@ -27640,10 +27640,10 @@ function paintStaffAccess(r, force){
     else pbody.innerHTML = pending.map(p => {
       const d = staffDraftFor(p);
       return `<tr data-req="${esc(p.id)}">
-        <td>${esc(p.name || "—")}</td>
-        <td class="staff-ip" title="${esc(p.ip || "—")}">${esc(p.ip || "—")}</td>
+        <td>${esc(p.name || "")}</td>
+        <td class="staff-ip" title="${esc(p.ip || "")}">${esc(p.ip || "")}</td>
         <td class="staff-dt" data-sort-value="${esc(p.requested_at || "")}">${staffDtHtml(p.requested_at)}</td>
-        <td class="staff-dev" title="${esc(p.ua || "—")}">${esc(p.device || "—")}</td>
+        <td class="staff-dev" title="${esc(p.ua || "")}">${esc(p.device || "")}</td>
         <td class="staff-approve-cell no-sort">
           <input type="datetime-local" class="staff-from" data-req="${esc(p.id)}" value="${esc(d.from)}" title="승인 시작 일시(from)">
           <span>~</span>
@@ -27657,12 +27657,12 @@ function paintStaffAccess(r, force){
   if (abody){
     if (!allow.length) abody.innerHTML = `<tr class="empty-row"><td colspan="8">허용된 직원이 없습니다.</td></tr>`;
     else abody.innerHTML = allow.map(a => `<tr data-alw="${esc(a.id)}">
-        <td>${esc(a.name || "—")}</td>
+        <td>${esc(a.name || "")}</td>
         <td class="staff-dt" data-sort-value="${esc(a.from || "")}">${staffDtHtml(a.from)}</td>
         <td class="staff-dt" data-sort-value="${esc(a.to || "")}">${staffDtHtml(a.to)}</td>
-        <td><span class="staff-state ${esc(a.state || "")}">${esc(a.state_label || "—")}</span></td>
-        <td class="staff-ip" title="${esc(a.ip || "—")}">${esc(a.last_ip || a.ip || "—")}</td>
-        <td class="staff-dev" title="${esc(a.ua || "—")}">${esc(a.device || "—")}</td>
+        <td><span class="staff-state ${esc(a.state || "")}">${esc(a.state_label || "")}</span></td>
+        <td class="staff-ip" title="${esc(a.ip || "")}">${esc(a.last_ip || a.ip || "")}</td>
+        <td class="staff-dev" title="${esc(a.ua || "")}">${esc(a.device || "")}</td>
         <td class="staff-dt" data-sort-value="${esc(a.approved_at || "")}">${staffDtHtml(a.approved_at)}</td>
         <td class="ctr"><button class="btn ghost xs" data-staff-delete="${esc(a.id)}" title="허용목록에서 삭제 — 즉시 차단되며 별도 차단 상태는 두지 않습니다">삭제</button></td>
       </tr>`).join("");
@@ -27674,11 +27674,11 @@ function paintStaffAccess(r, force){
     else lbody.innerHTML = logs.map(l => {
       const ev = String(l.event || "").replace(/\s+/g, "");
       return `<tr data-seq="${esc(String(l.seq || ""))}">
-        <td data-sort-value="${esc(l.ts || "")}">${esc(l.ts || "—")}</td>
-        <td data-sort-value="${esc(l.event || "")}"><span class="staff-event ev-${esc(ev)}">${esc(l.event || "—")}</span></td>
-        <td>${esc(l.name || "—")}</td>
-        <td>${esc(l.ip || "—")}</td>
-        <td title="${esc(l.detail || "")}">${esc(l.detail || "—")}</td>
+        <td data-sort-value="${esc(l.ts || "")}">${esc(l.ts || "")}</td>
+        <td data-sort-value="${esc(l.event || "")}"><span class="staff-event ev-${esc(ev)}">${esc(l.event || "")}</span></td>
+        <td>${esc(l.name || "")}</td>
+        <td>${esc(l.ip || "")}</td>
+        <td title="${esc(l.detail || "")}">${esc(l.detail || "")}</td>
       </tr>`;
     }).join("");
     try { if (typeof tsortApplyKey === "function") tsortApplyKey("staff_access_log"); } catch(e){}
@@ -27688,8 +27688,8 @@ function paintStaffAccess(r, force){
   if (kbody){
     if (!keys.length) kbody.innerHTML = `<tr class="empty-row"><td colspan="5">발급한 접속용 API 키가 없습니다.</td></tr>`;
     else kbody.innerHTML = keys.map(k => `<tr data-key="${esc(k.id)}" class="${k.revoked ? "revoked" : ""}">
-        <td title="${esc(k.label || "—")}">${esc(k.label || "—")}</td>
-        <td class="staff-key-mask" title="원문 전체는 발급 직후 한 번만 표시합니다 — 이후에는 마스킹만 표시">${esc(k.masked || "—")}</td>
+        <td title="${esc(k.label || "")}">${esc(k.label || "")}</td>
+        <td class="staff-key-mask" title="원문 전체는 발급 직후 한 번만 표시합니다 — 이후에는 마스킹만 표시">${esc(k.masked || "")}</td>
         <td class="staff-dt" data-sort-value="${esc(k.created_at || "")}">${staffDtHtml(k.created_at)}</td>
         <td class="staff-dt" data-sort-value="${esc(k.last_used_at || "")}">${staffDtHtml(k.last_used_at)}</td>
         <td class="ctr">${k.revoked ? `<span class="staff-state expired" title="폐기 시각 ${esc(k.revoked_at || "")}">폐기됨</span>` : `<button class="btn ghost xs" data-staff-key-revoke="${esc(k.id)}" title="이 API 키를 폐기합니다 — 즉시 무효화되며 되돌릴 수 없습니다">폐기</button>`}</td>
@@ -32824,7 +32824,7 @@ function sfPaintResults(){
     const has = sfInGroup(it.code, tgt);
     const chg = it.change_pct == null ? null : Number(it.change_pct);
     const cls = chg == null ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));
-    const chgt = chg == null ? "—" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
+    const chgt = chg == null ? "" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
     const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");
     const tvTxt = sfFmtTr(it.trade_value);
     const tvCell = has

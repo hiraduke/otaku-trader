@@ -6367,14 +6367,14 @@ def t_ux_upgrade():
             paintBucketList('retList', 'retListHead', RET.period, RET.data || {buckets: []});
             return {ths, thCenter, rows, clip, overflowX, tradeThTip};
         })()""")
-        check("#6456~#6460 일자별 표 실화면 — 열 분리(일자|종목|매도 체결|스윙|단타|총 수익|수익률) · 헤더 가운데 · 문자(일자·종목) 좌측/숫자 우측 · 0건 행 종목 '-' · 가로 넘침/잘림 0",
+        check("#6456~#6460 일자별 표 실화면 — 열 분리(일자|종목|매도 체결|스윙|단타|총 수익|수익률) · 헤더 가운데 · 문자(일자·종목) 좌측/숫자 우측 · 0건 행 종목 빈 칸 · 가로 넘침/잘림 0",
               dl["ths"] == ["일자", "종목", "매도 체결", "스윙", "단타", "총 수익", "수익률"] and dl["thCenter"]
               and [r[0]["t"] for r in dl["rows"]] == ["12-30", "12-29", "12-28"]
               and [c["t"] for c in dl["rows"][0]] == ["12-30", "삼성전자 외 7종", "16건", "+51,548원", "0원", "+51,548원", "+0.52%"]
               and "해성에어로보틱스" in dl["rows"][0][1]["tip"]
               and [c["a"] for c in dl["rows"][0]] == ["left", "left", "right", "right", "right", "right", "right"]
               and dl["rows"][1][1]["t"] == "해성에어로보틱스"
-              and dl["rows"][2][1]["t"] == "-" and dl["rows"][2][2]["t"] == "0건"
+              and dl["rows"][2][1]["t"] == "" and dl["rows"][2][2]["t"] == "0건"
               and dl["clip"] == [] and dl["overflowX"] <= 1 and "매수" in dl["tradeThTip"],
               str(dl)[:420])
         # --- #6592 일자별 표 행 클릭 아코디언 — 펼치면 행 바로 뒤(다음 행과 사이)에 종목별 상세, 다시 클릭하면 접힘
@@ -7476,7 +7476,7 @@ def t_ux_upgrade():
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"]
               and "실시간 시세 반영 1/" in pr14b.get("hdrTip", ""), str(pr14b)[:300])
-        check("#3959·#3960 → #6296~#6313 → #6675~#6679 체결 마커 호버 — 봉 호버는 OHLC만(매수·매도 창 없음) · 원형 체결점(●) 호버 = `매수 신호 2건`/`매도 신호 1건` 목록 창(시간순·전략/비고·체결가·매도 수익률/실현손익·상태 · 캔들 정보 박스 #chHover 숨김) · 삼각형(▲/▼) 호버 = 표 창(시각|체결가|주문|체결|남음|비고 · 없는 필드는 — · 전량 체결은 완료) · 점선 중간은 미적중 · 차트 밖으로 잘리지 않게 클램프",
+        check("#3959·#3960 → #6296~#6313 → #6675~#6679 체결 마커 호버 — 봉 호버는 OHLC만(매수·매도 창 없음) · 원형 체결점(●) 호버 = `매수 신호 2건`/`매도 신호 1건` 목록 창(시간순·전략/비고·체결가·매도 수익률/실현손익·상태 · 캔들 정보 박스 #chHover 숨김) · 삼각형(▲/▼) 호버 = 표 창(시각|체결가|주문|체결|남음|비고 · 없는 필드는 빈 칸 · 전량 체결은 완료) · 점선 중간은 미적중 · 차트 밖으로 잘리지 않게 클램프",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
               and pr14b.get("mkBuyHvHidden")
@@ -7496,7 +7496,7 @@ def t_ux_upgrade():
               and pr14b.get("triBuyTitle", "").strip() == "매수" and pr14b.get("triHead") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
               and "12/22 09:21" in pr14b.get("triBuyTxt", "") and "스윙 확정돌파" in pr14b.get("triBuyTxt", "")
               and "101" in pr14b.get("triBuyTxt", "") and "10" in pr14b.get("triBuyTxt", "")
-              and "—" in pr14b.get("triBuyTxt", "") and "완료" in pr14b.get("triBuyTxt", "")
+              and "—" not in pr14b.get("triBuyTxt", "") and "완료" in pr14b.get("triBuyTxt", "")
               and "12/22 09:35" in pr14b.get("triSellTxt", "") and "익절" in pr14b.get("triSellTxt", "")
               and "120" in pr14b.get("triSellTxt", "") and "8" in pr14b.get("triSellTxt", "")
               and "일부 · 남음 3" in pr14b.get("triSellTxt", "")
@@ -7941,7 +7941,7 @@ def t_ux_upgrade():
               and (mkz["triTsSell"] + " ") in mkz["triSellTxt"] and "09:36" in mkz["triSellTxt"] and "09:37" in mkz["triSellTxt"]
               and "매도 시각 체결가 주문 체결 남음 비고" in mkz["triSellTxt"]
               and (mkz["triTsBuy"] + " ") in mkz["triBuyTxt"] and "09:32" in mkz["triBuyTxt"] and "09:33" in mkz["triBuyTxt"]
-              and "완료" in mkz["triSellTxt"] and "— — —" in mkz["triBuyTxt"], str(mkz)[:1800])
+              and "완료" in mkz["triSellTxt"] and "—" not in mkz["triBuyTxt"], str(mkz)[:1800])
         check("#6296~#6313 매도 라벨 글자색은 손익 기준 — '손절 외 2' 파랑(#5c9dff) · '익절' 빨강(#ef4444) (마커 원·점선·삼각형은 매도 파랑 통일)",
               any(x["t"] == "익절" and x["col"] == "#ef4444" for x in mkz["sLabelCols"])
               and any(x["t"] == "손절 외 2" and x["col"] == "#5c9dff" for x in mkz["sLabelCols"]),
@@ -11256,7 +11256,7 @@ def t_ui_rules_6009_6016_ui():
           and 'return {kind: "manual"' not in _wlb and _wlb.rstrip().endswith("return null;\n}")
           and 'return {kind: "strategy", text: nm, cls: gcls' in _wlb and 'return {kind: "group", text: gl, cls: gcls' in _wlb, "")
     check("#6016 정적 — 관심종목 leftRowValues · 차트 eok · 검색 sfFmtTr 모두 반올림 정수 억 + 천 단위 콤마 (소수점 억 toFixed(1) 없음)",
-          'const trTxt = trv ? Math.round(trv / 1e8).toLocaleString("ko-KR") : "—";' in src
+          'const trTxt = trv ? Math.round(trv / 1e8).toLocaleString("ko-KR") + "억" : "";' in src
           and 'function eok(v){ if(v==null||v==="") return "—"; return Math.round(Number(v)/1e8).toLocaleString("ko-KR")+"억"; }' in src
           and 'if (a >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억";' in src
           and 'toFixed(1) + "억"' not in src and '(Number(v)/1e8).toFixed(1)' not in src
