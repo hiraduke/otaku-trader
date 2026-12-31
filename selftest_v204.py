@@ -7098,16 +7098,26 @@ def t_ux_upgrade():
                          pnlFit: !!pnlTd && pnlTd.scrollWidth <= pnlTd.clientWidth + 0.5,
                          pnlW: pnlTd ? [pnlTd.clientWidth, pnlTd.scrollWidth] : null,
                          modeChipTxt: [...tbl.querySelectorAll('tbody .mode-chip')].map(x => (x.innerText || '').trim()),
+                         rowModes: [...tbl.querySelectorAll('tbody tr.fill-tr')].map(x => x.dataset.mode),
+                         ths: [...tbl.querySelectorAll('thead th')].map(x => x.innerText.trim()),
+                         firstRow: [...tbl.querySelectorAll('tbody tr:first-child td')].map(x => x.innerText.trim()),
+                         firstRowChips: {mode: !!tbl.querySelector('tbody tr:first-child td:nth-child(1) .mode-chip'),
+                                         strat: !!tbl.querySelector('tbody tr:first-child td:nth-child(1) .sb-name')},
                          txt: out.map(c=>c.txt).slice(0,8)};
             renderFills({fills: origFills}); showMidTab('period');
             return res;
         })()""")
-        check("#2678+ 체결내역 표 칸 겹침 방지 — 고정 열 폭(colgroup 9열, 모드 배지 칸 포함) · 모든 셀 nowrap+overflow:hidden+ellipsis · 칸 경계 겹침 0 · 표가 영역 안에 들어옴",
-              fill_tbl["n"] >= 27 and fill_tbl["n"] % 9 == 0 and fill_tbl["cols"] == 9 and fill_tbl["allEllipsis"] and not fill_tbl["overlaps"]
+        check("#2678+ → #6757 체결내역 표 칸 겹침 방지 — 고정 열 폭(colgroup 8열, 모드 열 삭제) · 모든 셀 nowrap+overflow:hidden+ellipsis · 칸 경계 겹침 0 · 표가 영역 안에 들어옴",
+              fill_tbl["n"] >= 24 and fill_tbl["n"] % 8 == 0 and fill_tbl["cols"] == 8 and fill_tbl["allEllipsis"] and not fill_tbl["overlaps"]
               and fill_tbl["tableFits"], str(fill_tbl)[:320])
-        check("#6094 체결내역 손익 열 폭 — 매도 실현손익 `+6,547,123원` 말줄임 없음(td.scrollWidth <= clientWidth) · 모드 배지는 보유종목 표와 같은 짧은 이름(가상/모의/실전) · 매수 `—` 유지",
-              fill_tbl.get("pnlFit") and fill_tbl.get("modeChipTxt") == ["가상", "가상", "가상"],
-              str({k: fill_tbl.get(k) for k in ("pnlFit", "pnlW", "modeChipTxt")})[:200])
+        check("#6094 → #6757 체결내역 손익 열 폭 — 매도 실현손익 `+6,547,123원` 말줄임 없음(td.scrollWidth <= clientWidth) · 매수 `—` 유지 · 모드 열 삭제(모드 배지 0 · 행 data-mode 유지)",
+              fill_tbl.get("pnlFit") and fill_tbl.get("modeChipTxt") == [] and fill_tbl.get("rowModes") == ["dry", "dry", "dry"],
+              str({k: fill_tbl.get(k) for k in ("pnlFit", "pnlW", "modeChipTxt", "rowModes")})[:200])
+        check("#6640·#6757 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익 (모드 열 없음) · 첫 행 셀도 전략 배지 → 일시(시:분) 순",
+              fill_tbl.get("ths") == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"]
+              and fill_tbl.get("firstRowChips") == {"mode": False, "strat": True}
+              and len(fill_tbl.get("firstRow") or []) == 8 and len(fill_tbl["firstRow"][1]) == 5 and ":" in fill_tbl["firstRow"][1],
+              str({k: fill_tbl.get(k) for k in ("ths", "firstRow", "firstRowChips")})[:300])
         # --- #2951~#2957 RSI 70↑ 과매수(앰버) · 30↓ 과매도(시안) 채움 + 지표 설정에서 기준값 변경
         rsi_cfg = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -7517,7 +7527,8 @@ def t_ux_upgrade():
             s.mode = 'dry';
             state = s; setTblFilter('all'); renderPositions(s); renderFills(s); renderSymbolPnl(s);
             const nAll = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length, pnl: document.querySelectorAll('#pnlTable tbody tr').length};
-            const chips = [...document.querySelectorAll('#fillWrap .mode-chip')].map(x => x.className);
+            const chips = [...document.querySelectorAll('#pnlWrap .mode-chip')].map(x => x.className);
+            const fillModes = [...document.querySelectorAll('#fillWrap .fill-tr')].map(x => x.dataset.mode);
             const filterTxt = (document.getElementById('tblFilterNow')||{}).textContent;
             const filterTitle = (document.getElementById('tblFilterNow')||{}).title || '';
             const filterNowEl = !!document.getElementById('tblFilterNow');
@@ -7526,7 +7537,7 @@ def t_ux_upgrade():
             const nLive = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length,
                            pnl: document.querySelectorAll('#pnlTable tbody tr').length,
                            rows: [...document.querySelectorAll('#fillTable tbody tr')].map(r => r.innerText.replace(/\\s+/g,' ').trim()),
-                           fillChips: [...document.querySelectorAll('#fillWrap .mode-chip')].map(x => (x.innerText || '').trim()),
+                           fillRowModes: [...document.querySelectorAll('#fillWrap .fill-tr')].map(x => x.dataset.mode),
                            ls: localStorage.getItem('kisDashTableMode'), filterTxt: (document.getElementById('tblFilterNow')||{}).textContent,
                            onBtn: document.getElementById('tblModeFilter').value};
             setTblFilter('all');
@@ -7563,15 +7574,16 @@ def t_ux_upgrade():
             state = orig; TBLF.mode = oF; ACCTM = oA; try { localStorage.removeItem('kisDashAcctMode'); } catch(e){}
             try { localStorage.setItem('kisDashTableMode', oF); } catch(e){}
             showLogTab('all'); showLogMode('all'); renderAcctPanel(orig); paintTblFilter(); renderLogs(orig);
-            return {nAll, chips, filterTxt, filterTitle, filterNowEl, onAll, nLive, beforeTxt, afterTxt, afterSub, acctRowCount, acctLastK, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
+            return {nAll, chips, fillModes, filterTxt, filterTitle, filterNowEl, onAll, nLive, beforeTxt, afterTxt, afterSub, acctRowCount, acctLastK, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
         })()""")
-        check("§14 표 모드 배지·필터 — 보유종목·실현손익·체결내역 행마다 가상/모의/실전 색 배지 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `지금 보는 계좌: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
+        check("§14 표 모드 배지·필터 — 보유종목·실현손익 행마다 가상/모의/실전 색 배지 · 체결내역(#6757 모드 열 삭제)은 행 data-mode 로 필터 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `지금 보는 계좌: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
               tui["nAll"]["fill"] == 2 and tui["nAll"]["pnl"] == 2 and tui["nAll"]["pos"] == 1
               and "mode-dry" in " ".join(tui["chips"]) and "mode-live" in " ".join(tui["chips"])
+              and sorted(tui.get("fillModes") or []) == ["dry", "live"]
               and (not tui["filterNowEl"]) and "tblFilterNow" not in src and tui["onAll"] == "all"
               and tui["nLive"]["pos"] == 1 and tui["nLive"]["fill"] == 1 and tui["nLive"]["pnl"] == 1
-              and tui["nLive"]["fillChips"] == ["모의"]
-              and all("모의" in r for r in tui["nLive"]["rows"])
+              and tui["nLive"]["fillRowModes"] == ["live"]
+              and all("SK하이닉스" in r for r in tui["nLive"]["rows"])
               and tui["nLive"]["ls"] == "live" and tui["nLive"]["onBtn"] == "live"
               and "지금 보는 계좌:" not in src, str(tui)[:360])
         check("§14-8 잔고 카드 제목 자리 가상/모의/실전 선택 — 상단 모드(dry)와 따로 '모의' 계좌 잔고를 표시 · localStorage(kisDashAcctMode) 저장",
@@ -8302,7 +8314,7 @@ def t_ux_upgrade():
             out.xAlign = (() => { const x = document.querySelector('#logBox .tl-row .tl-x'); return x ? getComputedStyle(x).textAlign : ''; })();
             out.xAlignOf = (() => { const x = document.querySelector('#logBox .tl-row:not(.fill) .tl-x'); return x ? getComputedStyle(x).textAlign : ''; })();
             renderFills({fills:[{ts:'2026-12-22T10:00:00', code:'005930', name:'삼성전자', side:'buy', side_label:'매수', strategy:'swing', qty:1, price:70000, amount:70000, pnl:0, reason:'전략매수[RSI 돌파 매수]', strategy_name:'RSI 돌파 매수'}], realized_by_symbol:[]});
-            out.fillsCell = ((document.querySelector('#fillTable tbody td.c-ctr:nth-child(5)') || {}).innerText || '').trim();
+            out.fillsCell = ((document.querySelector('#fillTable tbody td.c-ctr:nth-child(1)') || {}).innerText || '').trim();
             renderFills(state || {});
             out.fn = {
               tabNameNotUsed: strategyNameFor({reason:'전략매수[swing]'}, 'buy', 'swing'),
@@ -8359,7 +8371,7 @@ def t_ux_upgrade():
               and "▲ 매수" not in newui["markerLine"]
               and '<span class="tm">10:00</span> · <span class="ch-strat">이전 기록</span> · <b>70,000원</b>' in newui["markerLineLegacy"]
               and "이전 기록" in newui["markerLineLegacy"]
-              and newui["fillHead"][1] == "일시" and newui["myOrdHead"][0] == "일시"
+              and newui["fillHead"] == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"] and newui["myOrdHead"][0] == "일시"
               and newui["bubbleHead"] == ["시각", "체결가", "주문", "체결", "남음", "비고"] and newui.get("bubbleTitle", "").strip() == "매수"
               and bool(newui.get("sbName")) and newui["sbName"]["ov"] == "hidden" and newui["sbName"]["to"] == "ellipsis"
               and newui["sbName"]["ws"] == "nowrap" and newui["sbName"]["disp"] == "inline-block"
@@ -15977,11 +15989,14 @@ def t_unfilled_tab_6081_ui():
                 const oState = state;
                 const unf = [
                     {odno: "0000000001", ts: "2026-12-30T08:10:12", trade_date: "20261230", code: "059270", name: "해성에어로보틱스",
-                     side: "buy", qty: 10, filled: 0, remaining: 10, price: 10200, status: "접수", source: "manual", mode: "dry"},
+                     side: "buy", qty: 10, filled: 0, remaining: 10, price: 10200, status: "접수", source: "manual", mode: "dry",
+                     note: "수동 매수(대시보드, 지정가)"},
                     {odno: "0000000002", ts: "2026-12-30T08:05:44", trade_date: "20261230", code: "466100", name: "클로봇",
-                     side: "sell", qty: 20, filled: 8, remaining: 12, price: 71500, status: "부분체결", source: "bot", mode: "dry"},
+                     side: "sell", qty: 20, filled: 8, remaining: 12, price: 71500, status: "부분체결", source: "bot", mode: "dry",
+                     note: "전략매도[이평선 이탈 매도]"},
                     {odno: "0000000003", ts: "2026-12-30T08:12:30", trade_date: "20261230", code: "257720", name: "실리콘투",
-                     side: "buy", qty: 30, filled: 0, remaining: 30, price: 13750, status: "접수", source: "manual", mode: "live"},
+                     side: "buy", qty: 30, filled: 0, remaining: 30, price: 13750, status: "접수", source: "manual", mode: "live",
+                     note: "수동 매수(대시보드, 지정가)"},
                 ];
                 const s2 = Object.assign({}, oState || {}, {tables_by_mode: {
                     dry: {positions: [], fills: [], realized_by_symbol: [], unfilled: unf.filter(x => x.mode === "dry")},
@@ -16015,11 +16030,11 @@ def t_unfilled_tab_6081_ui():
             check(f"#6081 실화면({vw}px) — 탭 줄 `일자별·보유종목·종목별 실현손익·체결내역·미체결내역·내 주문` 순서(미체결내역이 체결내역 바로 오른쪽) · 건수 배지 3 · 최신순 3행 · 헤더 가운데 · 문자 좌/숫자 우 · 잘림 0",
                   res["tabs"] == ["period", "pos", "pnl", "fl", "unf", "ord"] and res["unfTxt"].startswith("미체결내역")
                   and res["badgeAll"] == "3" and res["visible"] is True and res["tabClip"] is False
-                  and res["ths"] == ["모드", "일시", "구분", "종목", "수량", "주문가", "취소"]
+                  and res["ths"] == ["전략", "일시", "구분", "종목", "수량", "주문가", "취소"]
                   and all(x == "center" for x in res["thAlign"])
-                  and res["rows"] == [["모의", "08:12", "매수", "실리콘투", "30주", "13,750원", "취소"],
-                                       ["가상", "08:10", "매수", "해성에어로보틱스", "10주", "10,200원", "취소"],
-                                       ["가상", "08:05", "매도", "클로봇", "12주", "71,500원", "취소"]]
+                  and res["rows"] == [["수동", "08:12", "매수", "실리콘투", "30주", "13,750원", "취소"],
+                                       ["수동", "08:10", "매수", "해성에어로보틱스", "10주", "10,200원", "취소"],
+                                       ["이평선 이탈 매도", "08:05", "매도", "클로봇", "12주", "71,500원", "취소"]]
                   and res["tdAlign"] == ["center", "center", "center", "left", "right", "right", "center"]
                   and res["clip"] == [], str(res)[:420])
             check(f"#6081 실화면({vw}px) — 모드 필터(실전→0건 빈 상태 '미체결 주문 없음' · 가상→2건만) · 전체 필터와 같은 규칙으로 배지·목록 연동",
