@@ -15420,6 +15420,118 @@ def t_daily_panel_4739_ui():
         except Exception: pass
 
 
+def t_chart_tooltip_wide_side_6806_ui():
+    print("\n[15-e-2] #6806 차트 마커 호버 툴팁/정보창 — 마우스 포인터 캔들 X 기준 좌·우 공간이 더 넓은 쪽 자동 배치")
+    src = open(DASH, encoding="utf-8").read()
+    check("#6806·#6931 정적 — paintMarkerBubble 이 캔들 X 기준 leftSpace·rightSpace 를 비교해 더 넓은 쪽에 배치(점 ●·삼각형 모두) · 캔들 몸통 절반+18px(최소 24px) 가로 오프셋 · 차트 안 클램프",
+          "/* #6806: 위치 — 마우스 포인터 캔들" in src
+          and "const leftSpace = Math.max(0, ax - PAD);" in src
+          and "const rightSpace = Math.max(0, (W - PAD) - ax);" in src
+          and "if (leftSpace > rightSpace){" in src.split("function paintMarkerBubble(")[1].split("function chartInfoMinLeft")[0]
+          and "const PAD = 4, GAP = Math.round(Math.max(24, (Number(g.bw) || 6) / 2 + 18));" in src
+          and "if (left + bw > W - PAD) left = Math.max(PAD, W - PAD - bw);" in src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    try:
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("setModeQuiet('dry')")
+        time.sleep(0.2)
+        pg.evaluate("selectSymbol('%s')" % CODE)
+        pg.wait_for_function("CH.data && CH.symbol==='%s' && CH.data.bars && CH.data.bars.length>50" % CODE, timeout=20000)
+        time.sleep(0.5)
+        m = pg.evaluate(r"""(() => {
+          const out = {};
+          const oCD = CH.data, oCM = CH.modes, oCS = CH.strats, oV = CH.view, oF = CH.follow;
+          const d0 = '20261222', d1 = '20261223';
+          CH.data = {bars: [{d: d0, o: 100, h: 110, l: 95, c: 105, v: 1000, t: 1e8}, {d: d1, o: 90, h: 100, l: 85, c: 95, v: 900, t: 9e7}], tf: 'D', lines: {},
+            markers: {by_mode: {dry: {buys: [
+                {date: d0, ts: '2026-12-22T09:21:00', price: 101, qty: 10, strategy: 'swing', reason: '스윙 확정돌파', mode: 'dry', order_qty: 10, filled_qty: 10, remain_qty: 0},
+                {date: d1, ts: '2026-12-23T09:25:00', price: 92, qty: 5, strategy: 'scalp', reason: '단타 돌파', mode: 'dry', order_qty: 5, filled_qty: 5, remain_qty: 0}],
+              sells: [
+                {date: d1, ts: '2026-12-23T09:35:00', price: 99, qty: 5, strategy: 'swing', reason: '익절', mode: 'dry', order_qty: 5, filled_qty: 5, remain_qty: 0},
+                {date: d0, ts: '2026-12-22T10:05:00', price: 108, qty: 3, strategy: 'swing', reason: '익절', mode: 'dry', order_qty: 3, filled_qty: 3, remain_qty: 0}],
+              unfilled: []}, live: {buys: [], sells: [], unfilled: []}, real: {buys: [], sells: [], unfilled: []}}}};
+          CH.modes = {dry: true, live: true, real: true}; CH.strats = {};
+          CH.view = {start: 0, count: 2, total: 2}; CH.follow = false;
+          drawChart();
+          const g = CH._geom, cv = document.getElementById('chart'), cbr = cv.getBoundingClientRect();
+          const br = document.getElementById('chartBox').getBoundingClientRect();
+          const bub = document.getElementById('chMarkerBubble');
+          out.cx = [Math.floor(g.xFor(0)) + 0.5, Math.floor(g.xFor(1)) + 0.5];
+          out.W = g.W;
+          out.gap = Math.round(Math.max(24, (Number(g.bw) || 6) / 2 + 18));
+          const dotR = Math.max(2.2, Math.min(4.2, g.slot * 0.34));
+          const triH = Math.max(3.4, Math.min(6.0, g.slot * 0.55));
+          const edge = Math.max(8, triH + 5);
+          const yClamp = v => Math.max(g.panM.y + dotR + 2, Math.min(g.panM.y + g.panM.h - dotR - 2, g.yFor(v)));
+          const snap = (px, py) => {
+            cv.dispatchEvent(new MouseEvent('mousemove', {clientX: cbr.left + px, clientY: cbr.top + py, bubbles: true}));
+            const r = bub.getBoundingClientRect(); const hm = CH.hoverMarker;
+            return {hidden: bub.hidden, kind: hm && hm.kind, side: hm && hm.side, x: hm && hm._x,
+              styleLeft: parseFloat(bub.style.left), w: bub.offsetWidth,
+              relLeft: +(r.left - br.left).toFixed(1), relRight: +(r.right - br.left).toFixed(1),
+              inBox: r.left >= br.left - 1 && r.right <= br.right + 1 && r.top >= br.top - 1 && r.bottom <= br.bottom + 1,
+              leftSpace: +((hm && hm._x) - 4).toFixed(1), rightSpace: +((g.W - 4) - (hm && hm._x)).toFixed(1)};
+          };
+          out.L_dot = snap(out.cx[0], yClamp(101));      // 왼쪽 봉 매수 ●
+          out.R_dot = snap(out.cx[1], yClamp(99));       // 오른쪽 봉 매도 ●
+          out.L_tri = snap(out.cx[0], g.panM.y + g.panM.h - edge);   // 왼쪽 봉 매수 ▲
+          out.L_sell_tri = snap(out.cx[0], g.panM.y + edge);         // 왼쪽 봉 매도 ▼
+          out.R_tri = snap(out.cx[1], g.panM.y + edge);              // 오른쪽 봉 매도 ▼
+          out.R_buy_tri = snap(out.cx[1], g.panM.y + g.panM.h - edge);   // 오른쪽 봉 매수 ▲
+          cv.dispatchEvent(new MouseEvent('mouseleave', {bubbles: false}));
+          out.hiddenAfterLeave = bub.hidden;
+          CH.data = oCD; CH.modes = oCM; CH.strats = oCS; CH.view = oV; CH.follow = oF; drawChart();
+          return out;
+        })()""")
+        L, R, G = m["L_dot"], m["R_dot"], m["gap"]
+        check("#6806·#6931 실화면(1440) 왼쪽 캔들 호버 — 오른쪽 공간이 더 넓어 정보창이 캔들 오른쪽(ax+gap)에 배치(점 ●·삼각형 ▲·▼ 모두) · 캔들과 gap 만큼 띄우고 차트 안 클램프",
+              L["hidden"] is False and L["rightSpace"] > L["leftSpace"]
+              and G >= 24
+              and L["relLeft"] >= L["x"] + G - 1.5 and abs(L["styleLeft"] - (L["x"] + G)) <= 1
+              and L["inBox"] is True
+              and m["L_tri"]["hidden"] is False and m["L_tri"]["kind"] == "tri"
+              and m["L_tri"]["relLeft"] >= m["L_tri"]["x"] + G - 1.5 and abs(m["L_tri"]["styleLeft"] - (m["L_tri"]["x"] + G)) <= 1
+              and m["L_tri"]["inBox"] is True
+              and m["L_sell_tri"]["hidden"] is False and m["L_sell_tri"]["kind"] == "tri" and m["L_sell_tri"]["side"] == "sell"
+              and abs(m["L_sell_tri"]["styleLeft"] - (m["L_sell_tri"]["x"] + G)) <= 1 and m["L_sell_tri"]["inBox"] is True,
+              str({"gap": G, "L_dot": L, "L_tri": m["L_tri"], "L_sell_tri": m["L_sell_tri"]})[:420])
+        check("#6806·#6931 실화면(1440) 오른쪽 캔들 호버 — 왼쪽 공간이 더 넓어 정보창이 캔들 왼쪽(ax-gap-bw)으로 자동 반전 배치(점 ●·삼각형 ▼·▲ 모두) · 캔들과 gap 만큼 띄우고 차트 안 클램프",
+              R["hidden"] is False and R["leftSpace"] > R["rightSpace"]
+              and R["relRight"] <= R["x"] - G + 1.5 and abs(R["styleLeft"] - (R["x"] - G - R["w"])) <= 1
+              and R["inBox"] is True
+              and m["R_tri"]["hidden"] is False and m["R_tri"]["kind"] == "tri"
+              and m["R_tri"]["relRight"] <= m["R_tri"]["x"] - G + 1.5 and abs(m["R_tri"]["styleLeft"] - (m["R_tri"]["x"] - G - m["R_tri"]["w"])) <= 1
+              and m["R_tri"]["inBox"] is True
+              and m["R_buy_tri"]["relRight"] <= m["R_buy_tri"]["x"] - G + 1.5 and m["R_buy_tri"]["inBox"] is True,
+              str({"gap": G, "R_dot": R, "R_tri": m["R_tri"], "R_buy_tri": m["R_buy_tri"]})[:440])
+        check("#6806 호버 해제 시 정보창 숨김 · Playwright 페이지 오류 0건(1440)", m["hiddenAfterLeave"] is True and not errs, str(errs[:3])[:200])
+        pg.close()
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        check("#6806 차트 마커 호버 툴팁 좌·우 배치 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try: b.close()
+        except Exception: pass
+        try: p.stop()
+        except Exception: pass
+
+
 def t_daily_panel_4951_ui():
     print("\n[15-f] #4944·#4946 일봉 패널 마우스 확대/축소·좌우 이동 · 차트 호버 정보창 접기/펼치기")
     src = open(DASH, encoding="utf-8").read()
@@ -16312,6 +16424,7 @@ def main():
         t_server_switches_2644_ui()
         t_strategy_cleanup_3227_ui()
         t_daily_panel_4739_ui()
+        t_chart_tooltip_wide_side_6806_ui()
         t_daily_panel_4951_ui()
         t_unfilled_tab_6081_ui()
         print("\n[16] selftest_v205 단위 테스트 — 외부 접속 이름·세션 제한·행위 로그 · 전략/조건식 CRUD · 차트 경계")

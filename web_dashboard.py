@@ -22350,25 +22350,43 @@ function paintMarkerBubble(h){
   box.className = "ch-marker-bubble " + (isTri ? "tri " : "point ") + (isBuy ? "buy" : "sell");
   box.innerHTML = html;
   box.hidden = false;
-  // 위치 — 마커 옆에 띄우고 차트 밖으로 잘리지 않게 자동 반전·클램프 (기존 툴팁과 겹치지 않게 #chHover 는 숨김)
+  /* #6806: 위치 — 마우스 포인터 캔들(마커가 놓인 봉) X 기준으로 차트 안 왼쪽 공간(leftSpace)과
+     오른쪽 공간(rightSpace)을 비교해 더 넓은 쪽에 자동 배치한다. 양쪽 다 차트 밖으로 잘리지 않게 클램프.
+     (기존: 원형 점 ●는 오른쪽 고정·넘칠 때만 반전, 삼각형 ▲/▼은 가운데 정렬 — 둘 다 좌·우 넓은 쪽 규칙으로 통일) */
   const g = CH._geom; if (!g) return;
   const W = g.W || 0, H = g.H || 0;
   const bw = box.offsetWidth || 260, bh = box.offsetHeight || 80;
-  let left, top;
+  const PAD = 4, GAP = Math.round(Math.max(24, (Number(g.bw) || 6) / 2 + 18));   // #6931: 캔들 몸통 절반 + 18px(최소 24px) — 캔들을 가리지 않게 더 띄운다
+  const ax = Number(h._x) || 0;                          // 마커가 놓인 캔들 X(봉 중앙)
+  const leftSpace = Math.max(0, ax - PAD);               // 캔들 왼쪽에 놓을 수 있는 폭
+  const rightSpace = Math.max(0, (W - PAD) - ax);        // 캔들 오른쪽에 놓을 수 있는 폭
+  let left;
+  if (leftSpace > rightSpace){
+    // 왼쪽 공간이 더 넓다 — 캔들 왼쪽에 배치, 왼쪽이 비좁아 잘리면 오른쪽으로 반전
+    left = ax - GAP - bw;
+    if (left < PAD){
+      if (ax + GAP + bw <= W - PAD) left = ax + GAP;
+      else left = PAD;
+    }
+  } else {
+    // 오른쪽 공간이 더 넓다(같으면 오른쪽) — 캔들 오른쪽에 배치, 오른쪽이 비좁아 잘리면 왼쪽으로 반전
+    left = ax + GAP;
+    if (left + bw > W - PAD){
+      if (ax - GAP - bw >= PAD) left = ax - GAP - bw;
+      else left = Math.max(PAD, W - PAD - bw);
+    }
+  }
+  let top;
   if (isTri){
     // 매도 ▼(플롯 상단)은 아래에 · 매수 ▲(플롯 하단)는 위에 — 자리가 없으면 반전
-    left = h._x - bw / 2;
     top = isBuy ? (h._y - bh - 14) : (h._y + 14);
     if (top < 4) top = h._y + 16;
     if (top + bh > H - 4) top = Math.max(4, h._y - bh - 14);
   } else {
-    // 원형 점 ● 기준 — 오른쪽에 띄우고 차트 밖이면 왼쪽으로 반전
-    left = h._x + 12;
     top = h._y - bh / 2;
-    if (left + bw > W - 6) left = h._x - bw - 12;
   }
-  if (left < 4) left = 4;
-  if (left + bw > W - 4) left = Math.max(4, W - bw - 4);
+  if (left < PAD) left = PAD;
+  if (left + bw > W - PAD) left = Math.max(PAD, W - PAD - bw);
   if (top < 4) top = 4;
   if (top + bh > H - 4) top = Math.max(4, H - bh - 4);
   box.style.left = Math.round(left) + "px";
