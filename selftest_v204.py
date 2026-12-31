@@ -16234,6 +16234,118 @@ def t_stock_finder_editor_5259_ui():
             pass
 
 
+def t_sf_row_align_7028_ui():
+    print("\n[15-2b] #7028 검색 조건 설정 모달 — 조건식 카드·그리고/또는 줄 ↔ 미리보기 대응 행 1:1 수평 정렬(1440) · 1280 스택 유지")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    _wl_path = os.path.join(WORK, "run", "watchlist.json")
+    _wl_backup = open(_wl_path, "rb").read() if os.path.isfile(_wl_path) else None
+    def ezrow(left, op, right, join="AND"):
+        return {"id": "A", "on": True, "join": join, "key": "eztp", "tf": "1d", "params": {"eztp": {"left": left, "op": op, "right": right}}}
+    rows = [
+        ezrow({"item": "close", "tf": "1d", "offset": 0, "params": {}}, "gt",
+              {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10, "params": {}}),
+        ezrow({"item": "trade_value", "tf": "1d", "offset": 0, "params": {}}, "gte",
+              {"kind": "value", "value": 10000000000, "unit": "원"}, "AND"),
+        ezrow({"item": "volume", "tf": "1d", "offset": 0, "params": {}}, "gte",
+              {"kind": "value", "value": 100000, "unit": "주"}, "OR"),
+        ezrow({"item": "high", "tf": "1d", "offset": 0, "params": {}}, "gte",
+              {"kind": "value", "value": 70000, "unit": "원"}, "AND"),
+    ]
+    stc, jc, _ = jreq("/api/stock_finder/conditions", {"action": "save", "id": "", "name": "7028행정렬검증", "rows": rows, "expr": ""})
+    cid = ((jc.get("condition") or {}).get("id")) or ""
+    check("#7028 준비 — 조건식 A·B·C·D 4줄(그리고·또는·그리고) 검색 조건 저장", stc == 200 and bool(cid), str(jc)[:160])
+    if not cid:
+        return
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        jreq("/api/stock_finder/conditions", {"action": "delete", "id": cid})
+        return
+    try:
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.6)
+        pg.evaluate("sfOpen()")
+        time.sleep(1.2)
+        pg.evaluate("(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }", cid)
+        time.sleep(1.2)
+        try:
+            pg.wait_for_function("document.querySelectorAll('#ceSentence .ce-prev-item').length >= 4 && document.querySelectorAll('#ceDetail .ce-setrow').length >= 4", timeout=12000)
+        except Exception:
+            pass
+        time.sleep(0.5)
+        SNAP = """(() => {
+          const q = s => document.querySelector(s);
+          const R = el => { if (!el) return null; const b = el.getBoundingClientRect(); return {t: Math.round(b.top*10)/10, b: Math.round(b.bottom*10)/10, h: Math.round(b.height*10)/10, cy: Math.round((b.top+b.bottom)/2*10)/10}; };
+          const rows = [...document.querySelectorAll('#ceDetail > .ce-setrow[data-ezrow]')];
+          const jlines = [...document.querySelectorAll('#ceDetail > .ce-joinline')];
+          const blocks = [...document.querySelectorAll('#ceSentence > .ce-prev-block[data-cepblock]')];
+          const items = [...document.querySelectorAll('#ceSentence > .ce-prev-block > .ce-prev-item')];
+          const pjoins = [...document.querySelectorAll('#ceSentence > .ce-prev-join')];
+          const fin = q('#ceSentence .ce-prev-final');
+          const ez3 = q('#ceEz3'), cs = getComputedStyle(ez3);
+          const pb = q('#sfPrevBox').getBoundingClientRect(), ed = q('#ceEditCol').getBoundingClientRect();
+          return {vw: innerWidth, docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                  gridCols: cs.gridTemplateColumns.split(' ').filter(Boolean).length,
+                  rows: rows.map(R), jlines: jlines.map(R), blocks: blocks.map(R), items: items.map(R), pjoins: pjoins.map(R),
+                  jlineTxt: jlines.map(e => e.textContent.trim()), pjoinTxt: pjoins.map(e => e.textContent.trim()),
+                  fin: R(fin), prevBox: {l: Math.round(pb.left), r: Math.round(pb.right), t: Math.round(pb.top), b: Math.round(pb.bottom)},
+                  editCol: {l: Math.round(ed.left), r: Math.round(ed.right), t: Math.round(ed.top), b: Math.round(ed.bottom)}};
+        })()"""
+        a = pg.evaluate(SNAP)
+        ok_cnt = (len(a["rows"]) == 4 and len(a["blocks"]) == 4 and len(a["items"]) == 4 and len(a["jlines"]) == 3 and len(a["pjoins"]) == 3)
+        ok_rows = ok_cnt and all(abs(a["rows"][i]["t"] - a["blocks"][i]["t"]) <= 1 and abs(a["rows"][i]["b"] - a["blocks"][i]["b"]) <= 1
+                                 and abs(a["items"][i]["t"] - a["blocks"][i]["t"]) <= 1 and abs(a["items"][i]["b"] - a["blocks"][i]["b"]) <= 1
+                                 and abs(a["rows"][i]["h"] - a["blocks"][i]["h"]) <= 1 for i in range(4))
+        ok_join = ok_cnt and all(abs(a["jlines"][i]["t"] - a["pjoins"][i]["t"]) <= 1 and abs(a["jlines"][i]["b"] - a["pjoins"][i]["b"]) <= 1
+                                 and abs(a["jlines"][i]["cy"] - a["pjoins"][i]["cy"]) <= 1 for i in range(3))
+        ok_txt = ok_cnt and a["pjoinTxt"] == ["그리고", "또는", "그리고"] and all(k in a["jlineTxt"][0] for k in ("그리고", "AND")) and all(k in a["jlineTxt"][1] for k in ("또는", "OR"))
+        ok_misc = ok_cnt and a["gridCols"] == 2 and a["docOv"] == 0 and a["fin"] and a["fin"]["t"] >= a["rows"][3]["b"] - 1 and a["fin"]["b"] <= a["prevBox"]["b"]
+        check("#7028 실화면(1440×900) — 좌측 조건식 카드 A·B·C·D 와 우측 미리보기 A·B·C·D 가 각 행 top·bottom·height 1px 이내 1:1 수평 정렬 · 그리고/또는 줄도 좌우 같은 top·bottom·center · 첫 행은 같은 높이에서 시작 · '일 때 검색'은 마지막 행 아래 · 가로 넘침 0",
+              ok_cnt and ok_rows and ok_join and ok_txt and ok_misc,
+              str({"rows": a["rows"], "blocks": a["blocks"], "jlines": a["jlines"], "pjoins": a["pjoins"], "fin": a["fin"], "gridCols": a["gridCols"], "docOv": a["docOv"],
+                  "jlineTxt": a["jlineTxt"], "pjoinTxt": a["pjoinTxt"]})[:420])
+
+        # 1280(≤1400) 반응형 스택 유지 — 세로 1열 · 가로 넘침 0 · 미리보기 박스 뷰포트 안 · 행 높이 짝 유지
+        pg.set_viewport_size({"width": 1280, "height": 900})
+        time.sleep(0.8)
+        m = pg.evaluate(SNAP)
+        ok_stack = (m["gridCols"] == 1 and m["docOv"] == 0 and m["prevBox"]["l"] >= 0 and m["prevBox"]["r"] <= m["vw"]
+                    and m["prevBox"]["t"] >= m["editCol"]["t"] and len(m["rows"]) == 4 and len(m["blocks"]) == 4
+                    and all(abs(m["rows"][i]["h"] - m["blocks"][i]["h"]) <= 1 for i in range(4)))
+        check("#7028 실화면(1280×900) — 반응형 스택 유지(세로 1열 · gridCols 1) · 가로 넘침 0 · 미리보기 박스가 편집 칸 아래 뷰포트 안 · 좌우 행 높이 짝 유지",
+              ok_stack, str({"gridCols": m["gridCols"], "docOv": m["docOv"], "prevBox": m["prevBox"], "editCol": m["editCol"], "rows": m["rows"], "blocks": m["blocks"]})[:360])
+        check("#7028 페이지 예외 없음 — 1440·1280 모달 화면 오류 0건", len(errs) == 0, str(errs[:3])[:160])
+    except Exception as e:
+        check("#7028 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            jreq("/api/stock_finder/conditions", {"action": "delete", "id": cid})
+        except Exception:
+            pass
+        try:
+            if _wl_backup is not None:
+                open(_wl_path, "wb").write(_wl_backup)
+        except Exception:
+            pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+
+
 def t_fill_sound_6137_ui():
     print("\n[15-k] #6137 체결음(Web Audio) — 매수 2음 상승 · 수익 매도 3음 상승 · 손실 매도 2음 하강 · 중립 폴백 · 음소거 · 볼륨 슬라이더 · 미리듣기 버튼")
     try:
@@ -16624,6 +16736,7 @@ def main():
         t_version_files()
         t_stock_finder_editor_5259_ui()
         t_sf_eok_7006_ui()
+        t_sf_row_align_7028_ui()
         t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()

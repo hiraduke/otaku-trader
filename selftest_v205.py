@@ -1877,6 +1877,17 @@ def t_strategy_tab_inline_eztp():
           and src.index('try { sfLayoutFormulaTop(); }') < src.index('sfEnsurePreviewBox();', src.index('function sfOpenEditor('))
           and src.index('try { sfRestoreFormulaHome(); }') < src.index('sfUnmountCeEditor();', src.index('function sfCloseEditor(')),
           "")
+    check("#7028 정적 — 검색 조건 설정 모달 조건식↔미리보기 대응 행 1:1 수평 정렬: 모달에서 논리연산자 줄을 카드 밖 .ce-prev-join 별도 행으로 그리기(SE.finderMode) · 미리보기 머리줄 18px·#ceSentence flex gap 3px·미리보기 아이템 블록 채움 · ceAlignRowHeights 가 조건 행·그리고/또는 줄 높이를 짝으로 맞춤(전략편집 탭은 기존 구조 유지)",
+          'else if (SE.finderMode){' in src and 'class="ce-prev-join" data-cepjoin="${x.i}"' in src
+          and '#sfEditMask #sfPrevBox{padding-top:0}' in src
+          and '#sfEditMask #sfPrevBox > .ce-formula-h{height:auto;display:flex;align-items:center;line-height:18px;padding:0;border-bottom:1px solid #1a222c}' in src
+          and '#sfEditMask #ceSentence{display:flex;flex-direction:column;gap:3px;margin-top:0;padding:0 0 4px}' in src
+          and '#sfEditMask #ceSentence > .ce-prev-block > .ce-prev-item{flex:1 1 auto}' in src
+          and '#sfEditMask #ceSentence > .ce-prev-join{flex:0 0 auto;line-height:1.7}' in src
+          and 'document.querySelectorAll("#ceDetail > .ce-joinline, #ceSentence > .ce-prev-join").forEach(el => { el.style.minHeight = ""; });' in src
+          and 'const jPrevs = [...prevHost.querySelectorAll(":scope > .ce-prev-join")];' in src
+          and 'jl.style.minHeight = hj + "px";' in src and 'pj.style.minHeight = hj + "px";' in src
+          and 'html += `<div class="ce-prev-block" data-cepblock="${x.i}">${join}${prevItemHtml(x.r, x.i)}</div>`;' in src, "")
 
     # 2) EZTP 조건 저장·평가 왕복
     d = tempfile.mkdtemp(prefix="otk_v205_ez_")
