@@ -6198,10 +6198,10 @@ def t_fills_pnl_col_width_6094():
     # #6830: 1440px(표 폭 434.7px)에서 8열을 수용하는 1800px 이하 체결내역 열 폭 재배분 — 합 100%
     blk = src.split("@media (max-width:1800px){", 1)[1].split("\n}", 1)[0]
     ovr = [float(x) for x in re.findall(r"#fillTable col:nth-child\(\d\)\{width:([\d.]+)%!important\}", blk)]
-    check("#6830 1800px 이하 체결내역 열 폭 재배분 — 8열 전부 지정·합 100% · 전략 10.4% · 일시 19.3% · 구분 6.8% · 종목 13.2% · 수량 7.3% · 체결가 12% · 금액 15.4% · 손익 15.6% · 전략 칩/구분 배지 11px·좁은 여백",
+    check("#6830·#7275 1800px 이하 체결내역 열 폭 재배분 — 8열 전부 지정·합 100% · 전략 10.4% · 일시 19.3% · 구분 6.8% · 종목 13.2% · 수량 7.3% · 체결가 12% · 금액 15.4% · 손익 15.6% · 전략 플레인 텍스트 11px·구분 배지 11px·좁은 여백",
           len(ovr) == 8 and abs(sum(ovr) - 100.0) < 0.01
           and ovr == [10.4, 19.3, 6.8, 13.2, 7.3, 12.0, 15.4, 15.6]
-          and "#fillTable td .sb{font-size:11px;padding:0 1px;letter-spacing:0}" in blk
+          and "#fillTable td .st-plain{font-size:11px;letter-spacing:0}" in blk
           and "#fillTable td .badge{font-size:11px;padding:0 2px}" in blk,
           f"ovr={ovr}")
     # #6640·#6757·#6830: 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익
@@ -6311,6 +6311,50 @@ def t_crosshair_axis_badge_6192():
           "")
 
 
+def t_strat_plain_7275_static():
+    print("\n[32] #7275 보유종목·종목별 실현손익 모드 열 삭제·전략 열 맨 앞 · 전략 배지 박스 해제(플레인 텍스트)")
+    src = _read("web_dashboard.py")
+    rp = src.split("function renderPositions(s){", 1)[1].split("function renderSettings(s){", 1)[0]
+    rn = src.split("function renderSymbolPnl(s){", 1)[1].split("/* ---------- 우측 하단 로그", 1)[0]
+    sc = src.split("function stratChip(kind, name, title){", 1)[1].split("function logStratName(", 1)[0]
+    mp = re.search(r"const head = `<colgroup>(.*?)</colgroup>`" , rp)
+    pcls = re.findall(r'<col class="([^"]+)">', mp.group(1)) if mp else []
+    check("#7275 보유종목 열 — colgroup 전략(pc-strat) 맨 앞 7열(모드 열 없음) · 헤더 `전략 | 종목 | 수량 | 평단 | 수익률 | 수익금액 | 매수일` · 빈 행 colspan 7 · 모드 배지(mode-chip) 없음 · 행 data-mode 유지 · CSS pc-mode 삭제·pc-strat 26%",
+          pcls == ["pc-strat", "pc-name", "pc-qty", "pc-avg", "pc-ret", "pc-pnl", "pc-date"]
+          and '<thead><tr><th class="c-ctr">전략</th><th>종목</th><th class="num">수량</th><th class="num">평단</th><th class="num">수익률</th><th class="num">수익금액</th><th class="c-ctr">매수일</th></tr></thead>' in rp
+          and 'colspan="7"' in rp and "mode-chip" not in rp and 'data-mode="${esc(normMode(p.mode || md))}"' in rp
+          and '#posTable .pc-mode' not in src and '#posTable .pc-strat{width:26%}' in src
+          and '#posTable .mode-chip' not in src, f"pcls={pcls}")
+    p_end = rp.find('${stratChip(')
+    p_name = rp.find('${nameCell(p)}')
+    p_qty = rp.find('<td class="num">${n(p.qty)}주</td>')
+    check("#7275 보유종목 데이터 행 — 첫 셀 전략(stratChip) → 종목 셀(nameCell) → 수량 순서 · 모드 배지 셀 삭제",
+          0 <= p_end < p_name < p_qty and "modeChipShort" not in rp, f"{p_end},{p_name},{p_qty}")
+    check("#7275 종목별 실현손익 열 — 헤더 `전략 | 종목 | 매매 | 승 / 패 | 수익률 | 실현손익` 6열(모드 열 없음) · 빈 행 colspan 6 · 모드 배지(mode-chip) 없음 · 행 data-mode 유지 · 1501px 이상 폭 6열 합 100%",
+          '<thead><tr><th class="c-ctr">전략</th><th>종목</th><th class="num">매매</th><th class="c-ctr">승 / 패</th><th class="num">수익률</th><th class="num">실현손익</th></tr></thead>' in rn
+          and 'colspan="6"' in rn and "mode-chip" not in rn and 'data-mode="${esc(pmd(r))}"' in rn
+          and "#pnlTable th:nth-child(1){width:31%}" in src and "#pnlTable th:nth-child(6){width:16%}" in src
+          and "#pnlTable th:nth-child(7)" not in src,
+          "")
+    n_end = rn.find('${stratChip(')
+    n_name = rn.find('<td class="l"><b>${esc(r.name || "")}</b></td>')
+    n_trades = rn.find('<td class="num">${r.trades}건</td>')
+    check("#7275 종목별 실현손익 데이터 행 — 첫 셀 전략(stratChip) → 종목 → 매매 순서 · 모드 배지 셀 삭제",
+          0 <= n_end < n_name < n_trades, f"{n_end},{n_name},{n_trades}")
+    check("#7275 전략 배지 박스 전면 해제 — stratChip 이 .sb 대신 `.st-plain` 플레인 텍스트(그룹 색 글자만) 반환 · CSS .st-plain 배경·테두리·패딩·border-radius 없음 · 체결·미체결·보유종목·종목별 실현손익 모두 같은 stratChip 사용 · 상세 `.sb-name` 말줄임·툴팁 유지",
+          'class="st-plain ${pcls} sb-name"' in sc and 'class="sb ' not in sc and "sb-sw" not in sc and "sb-sc" not in sc and "sb-mn" not in sc
+          and '.st-plain{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}' in src
+          and '.st-plain.sp-sw{color:#d8bd7a}' in src and '.st-plain.sp-sc{color:#b3a8ff}' in src and '.st-plain.sp-mn{color:#8fd0bd}' in src
+          and "background" not in src.split(".st-plain{", 1)[1].split("\n", 1)[0]
+          and rp.count("stratChip(") == 1 and rn.count("stratChip(") == 1
+          and src.split("function renderFills(s){", 1)[1].split("function renderUnfilled(s){", 1)[0].count("stratChip(") == 1
+          and src.split("function renderUnfilled(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0].count("stratChip(") == 1, "")
+    rules = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "UI_RULES.md"), encoding="utf-8").read()
+    check("#7275 docs/UI_RULES.md — 제11조에 보유종목·종목별 실현손익 모드 열 제거·전략 열 맨 앞 · 표 안 전략 칸은 배지 박스 없는 플레인 텍스트 기준 추가",
+          "## 11. 체결·미체결·보유종목·종목별 실현손익 내역" in rules and "플레인 텍스트" in rules
+          and "보유종목`·`종목별 실현손익` `#7275`" in rules, "")
+
+
 def main():
     t_dash_auth()
     t_staff_access_unit()
@@ -6347,6 +6391,7 @@ def main():
     t_oneclick_chart_order_5942()
     t_fill_marker_gap_nxt_5853()
     t_fills_pnl_col_width_6094()
+    t_strat_plain_7275_static()
     t_crosshair_axis_badge_6192()
     t_orderline_guard_6141()
     t_tpsl_label_zero_guard_6696()

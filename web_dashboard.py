@@ -10393,6 +10393,11 @@ button,input,select{font-family:inherit;font-size:12px}
 .sb-sw{color:#d8bd7a;border-color:#59491f;background:#241f14}
 .sb-sc{color:#b3a8ff;border-color:#3f3a6e;background:#1a1830}
 .sb-mn{color:#8fd0bd;border-color:#2c564c;background:#14231f}
+/* #7275 전략 글자 박스 해제 — 표 안 전략 칸은 배경색·테두리·패딩·border-radius 없이 플레인 텍스트(그룹 색 글자만 유지) */
+.st-plain{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.st-plain.sp-sw{color:#d8bd7a}
+.st-plain.sp-sc{color:#b3a8ff}
+.st-plain.sp-mn{color:#8fd0bd}
 .real-warn{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;color:#ffe1e4;background:#7a2b34;border:1px solid #a34a54;border-radius:4px;padding:2px 7px;white-space:nowrap}
 .real-warn[hidden]{display:none}
 body.real-mode .topbar{border-bottom-color:#8a323d}
@@ -14977,16 +14982,16 @@ table.dt.dock-table thead th,.dt thead th{font-size:12px}
 .sb-name{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
 table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pnlTable th,#pnlTable td{padding-left:4px;padding-right:4px}
-/* 종목별 실현손익 — 넓은 화면에서는 칸 폭을 최소 조정해 전략명이 가능한 한 덜 잘리게(전략 26%·종목 22%) */
+/* 종목별 실현손익 — 넓은 화면에서는 칸 폭을 최소 조정해 전략명이 가능한 한 덜 잘리게(전략 31%·종목 24%)
+   #7275: 모드 열 삭제로 6열 — 전략 | 종목 | 매매 | 승 / 패 | 수익률 | 실현손익 (합계 100%) */
 @media (min-width:1501px){
   #pnlTable{table-layout:fixed;width:100%}
-  #pnlTable th:nth-child(1){width:13%}
-  #pnlTable th:nth-child(2){width:22%}
-  #pnlTable th:nth-child(3){width:26%}
-  #pnlTable th:nth-child(4){width:8%}
-  #pnlTable th:nth-child(5){width:9%}
-  #pnlTable th:nth-child(6){width:10%}
-  #pnlTable th:nth-child(7){width:12%}
+  #pnlTable th:nth-child(1){width:31%}
+  #pnlTable th:nth-child(2){width:24%}
+  #pnlTable th:nth-child(3){width:8%}
+  #pnlTable th:nth-child(4){width:9%}
+  #pnlTable th:nth-child(5){width:12%}
+  #pnlTable th:nth-child(6){width:16%}
 }
 /* ================= 전략 편집 1단계 (EZTP 스타일 · 이름·사용 여부·기본 파라미터) ================= */
 .strat-edit-modal{max-width:1040px;width:min(1040px,calc(100vw - 24px));max-height:calc(100vh - 24px);padding:0;display:flex;flex-direction:column;overflow:hidden}
@@ -15883,12 +15888,12 @@ table.dt th.th-sell .ts-short{display:none}
 }
 </style>
 <style id="ui4362Css">
-/* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화 */
+/* #4362·#4251 보유종목 표 개편 — 손절/익절 기준 컬럼 삭제 · 평단↔매수일 사이 수익률·수익금액 2컬럼 추가 · 모드·전략·평단 말줄임 완화
+   #7275: 모드 열 삭제 · 전략 열 맨 앞(7열) — 전략 | 종목 | 수량 | 평단 | 수익률 | 수익금액 | 매수일 (합계 100%) */
 #posTable{font-size:12px}
 #posTable tbody td{font-size:12px;overflow:hidden;text-overflow:ellipsis}
-#posTable .pc-mode{width:6.5%}
+#posTable .pc-strat{width:26%}
 #posTable .pc-name{width:auto}
-#posTable .pc-strat{width:19.5%}
 #posTable .pc-qty{width:7%}
 #posTable .pc-avg{width:13.5%}
 #posTable .pc-ret{width:12%}
@@ -15896,8 +15901,6 @@ table.dt th.th-sell .ts-short{display:none}
 #posTable .pc-date{width:9%}
 #posTable thead th{padding-left:1px;padding-right:1px;font-size:12px;white-space:nowrap;letter-spacing:-.2px}
 #posTable tbody td{padding-left:0;padding-right:0;letter-spacing:-.2px}
-#posTable .mode-chip{font-size:12px;padding:0 1px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#posTable td .sb{font-size:12px;padding:0 3px;box-sizing:border-box}
 #posTable td.pos-name b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 #posTable td.pos-date-td{line-height:1.15}
 #posTable .pos-held{display:block;font-size:12px;color:var(--muted);line-height:1.15}
@@ -15980,8 +15983,8 @@ table.dt th.th-sell .ts-short{display:none}
   #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}
   #fillTable tbody td{font-size:11px}
   #fillTable .fill-dt{font-size:10px;letter-spacing:-.2px}
-  /* 1440px 표 폭 434.7px 실측 — 일시 10px·11px 본문으로 8열을 수용, 칩·배지도 11px·좁은 여백 */
-  #fillTable td .sb{font-size:11px;padding:0 1px;letter-spacing:0}
+  /* 1440px 표 폭 434.7px 실측 — 일시 10px·11px 본문으로 8열을 수용, 전략·배지도 11px·좁은 여백 */
+  #fillTable td .st-plain{font-size:11px;letter-spacing:0}
   #fillTable td .badge{font-size:11px;padding:0 2px}
   #fillTable col:nth-child(1){width:10.4%!important}
   #fillTable col:nth-child(2){width:19.3%!important}
@@ -17551,10 +17554,11 @@ function renderPositions(s){
   if ($("posRight")) $("posRight").textContent = "";
   const wrap = $("posWrap"); if (!wrap) return;
   /* #4362·#4251: 손절/익절 기준 컬럼 삭제 · 평단과 매수일 사이 수익률·수익금액 2컬럼 추가 · 모드 배지 폭 확보 · 전략/평단 말줄임 완화 */
-  const head = `<colgroup><col class="pc-mode"><col class="pc-name"><col class="pc-strat"><col class="pc-qty"><col class="pc-avg"><col class="pc-ret"><col class="pc-pnl"><col class="pc-date"></colgroup>` +
-    `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">평단</th><th class="num">수익률</th><th class="num">수익금액</th><th class="c-ctr">매수일</th></tr></thead>`;
+  /* #7275: 모드 열 삭제 · 전략 열 맨 앞(7열) — 전략 | 종목 | 수량 | 평단 | 수익률 | 수익금액 | 매수일 */
+  const head = `<colgroup><col class="pc-strat"><col class="pc-name"><col class="pc-qty"><col class="pc-avg"><col class="pc-ret"><col class="pc-pnl"><col class="pc-date"></colgroup>` +
+    `<thead><tr><th class="c-ctr">전략</th><th>종목</th><th class="num">수량</th><th class="num">평단</th><th class="num">수익률</th><th class="num">수익금액</th><th class="c-ctr">매수일</th></tr></thead>`;
   if (!rows.length){
-    wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody><tr class="empty-row"><td colspan="8">보유 종목이 없습니다 — 자동매매가 후보를 매수하면 여기에 나타납니다.</td></tr></tbody></table>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody><tr class="empty-row"><td colspan="7">보유 종목이 없습니다 — 자동매매가 후보를 매수하면 여기에 나타납니다.</td></tr></tbody></table>`;
     return;
   }
   const md = String((s.mode || mode || "dry"));
@@ -17576,9 +17580,8 @@ function renderPositions(s){
     : `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>`;
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(normMode(p.mode || md))}">${esc(modeChipShort(p.mode || md))}</span></td>
-      ${nameCell(p)}
       <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략")}</td>
+      ${nameCell(p)}
       <td class="num">${n(p.qty)}주</td>
       <td class="num">${won(p.avg_price)}</td>
       <td class="num ${cls(pret(p))}">${pct(pret(p))}</td>
@@ -17775,7 +17778,9 @@ function stratChip(kind, name, title){
   const nm = /^수동(?:\s*(?:매매|매수|매도))?$/.test(rawNm) ? "수동" : rawNm;
   // #4768: `.sb-name` 말줄임으로 잘려도 툴팁에는 전체 이름이 보이게 한다
   const tip = rawNm ? (title ? title + " · " + rawNm : rawNm) : (title || x[0]);
-  return `<span class="sb ${x[1]} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
+  /* #7275: 전략 글자 박스(배경색·테두리·패딩·border-radius) 해제 — 그룹 색 글자만 남긴 플레인 텍스트 */
+  const pcls = (kind === "scalp") ? "sp-sc" : ((kind === "manual") ? "sp-mn" : "sp-sw");
+  return `<span class="st-plain ${pcls} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
 }
 function logStratName(body){
   const t = String(body || "");
@@ -18109,21 +18114,21 @@ function renderUnfilled(s){
 }
 
 function renderSymbolPnl(s){
-  // §14 종목별 실현손익 — 모드 칸(색 배지) + 모드 필터 · 같은 종목·전략을 모드별로 나란히 비교
+  // §14 종목별 실현손익 — 모드 필터(행 data-mode) · #7275 모드 열 삭제·전략 열 맨 앞 · 같은 종목·전략을 모드별로 나란히 비교
   const rows = tblRowsFor(s, "realized_by_symbol");
   const sub = $("pnlSub"); if (sub) sub.textContent = midCntText(rows.length);
   const wrap = $("pnlWrap"); if (!wrap) return;
-  const head = `<thead><tr><th class="c-ctr">모드</th><th>종목</th><th class="c-ctr">전략</th><th class="num">매매</th><th class="c-ctr">승 / 패</th><th class="num">수익률</th><th class="num">실현손익</th></tr></thead>`;
+  /* #7275: 모드 열 삭제 · 전략 열 맨 앞(6열) — 전략 | 종목 | 매매 | 승 / 패 | 수익률 | 실현손익 */
+  const head = `<thead><tr><th class="c-ctr">전략</th><th>종목</th><th class="num">매매</th><th class="c-ctr">승 / 패</th><th class="num">수익률</th><th class="num">실현손익</th></tr></thead>`;
   if (!rows.length){
-    wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody><tr class="empty-row"><td colspan="7">매도 체결이 아직 없습니다 — 매매를 마친 종목별 실현손익이 여기에 모입니다.</td></tr></tbody></table>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody><tr class="empty-row"><td colspan="6">매도 체결이 아직 없습니다 — 매매를 마친 종목별 실현손익이 여기에 모입니다.</td></tr></tbody></table>`;
     return;
   }
   const pmd = r => normMode(r.mode || (s && s.mode) || "dry");
   wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody>` + rows.map(r => `
     <tr class="pnl-tr clickable" data-code="${esc(r.code)}" data-mode="${esc(pmd(r))}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(pmd(r))}">${esc(modeChipLabel(pmd(r)))}</span></td>
-      <td class="l"><b>${esc(r.name || "")}</b></td>
       <td class="c-ctr">${stratChip(r.strategy || rowStrategy(r.code, ""), (r.strategy_names && r.strategy_names.length ? r.strategy_names.join(" · ") : strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing")), "매도 전략")}</td>
+      <td class="l"><b>${esc(r.name || "")}</b></td>
       <td class="num">${r.trades}건</td>
       <td class="c-ctr"><b class="up">${r.wins}</b> / <b class="down">${r.losses}</b></td>
       <td class="num ${cls(r.ret_pct)}">${pct(r.ret_pct)}</td>

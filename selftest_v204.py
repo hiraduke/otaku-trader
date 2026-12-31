@@ -6334,12 +6334,13 @@ def t_ux_upgrade():
             showMidTab('period');
             return {pos: posOut, tabs: tabs};
         })()""")
-        check("#2458·#2459 → #4362·#4251 보유종목 — 통일 표 형식(th 중앙) · 지연가 '현재 ○○원' 제거 · 모드·종목·전략·수량·평단·수익률·수익금액·매수일(손절/익절 기준 삭제 · 수익 2컬럼 추가)",
-              dock["pos"]["th"] == ["모드", "종목", "전략", "수량", "평단", "수익률", "수익금액", "매수일"]
+        check("#2458·#2459 → #4362·#4251 → #7275 보유종목 — 통일 표 형식(th 중앙) · 지연가 '현재 ○○원' 제거 · 전략·종목·수량·평단·수익률·수익금액·매수일(모드 열 삭제 · 손절/익절 기준 삭제 · 수익 2컬럼 추가)",
+              dock["pos"]["th"] == ["전략", "종목", "수량", "평단", "수익률", "수익금액", "매수일"]
               and dock["pos"]["thCenter"] and not dock["pos"]["hasCurrent"]
-              and dock["pos"]["tdAlign"][0] == "center" and dock["pos"]["tdAlign"][2] == "center"
-              and dock["pos"]["tdAlign"][3] == "right" and dock["pos"]["tdAlign"][4] == "right"
-              and dock["pos"]["tdAlign"][5] == "right" and dock["pos"]["tdAlign"][6] == "right", str(dock["pos"])[:260])
+              and dock["pos"]["tdAlign"][0] == "center" and dock["pos"]["tdAlign"][1] == "left"
+              and dock["pos"]["tdAlign"][2] == "right" and dock["pos"]["tdAlign"][3] == "right"
+              and dock["pos"]["tdAlign"][4] == "right" and dock["pos"]["tdAlign"][5] == "right"
+              and dock["pos"]["tdAlign"][6] == "center", str(dock["pos"])[:260])
         check("#2458·#2459 하단 잔고·수익률 탭 전체 통일 표 형식 — 일자별·보유종목·종목별 실현손익·체결내역·내 주문 모두 <table> + <th> 중앙 제목 줄",
               all(dock["tabs"][t]["table"] and dock["tabs"][t]["ths"] >= 5 and dock["tabs"][t]["thCenter"] for t in ("period", "pos", "pnl", "fl", "ord")),
               str(dock["tabs"])[:200])
@@ -7619,8 +7620,10 @@ def t_ux_upgrade():
             s.mode = 'dry';
             state = s; setTblFilter('all'); renderPositions(s); renderFills(s); renderSymbolPnl(s);
             const nAll = {pos: document.querySelectorAll('#posTable tbody tr').length, fill: document.querySelectorAll('#fillTable tbody tr').length, pnl: document.querySelectorAll('#pnlTable tbody tr').length};
-            const chips = [...document.querySelectorAll('#pnlWrap .mode-chip')].map(x => x.className);
+            const chips = [...document.querySelectorAll('#pnlWrap .mode-chip, #posWrap .mode-chip')].map(x => x.className);
             const fillModes = [...document.querySelectorAll('#fillWrap .fill-tr')].map(x => x.dataset.mode);
+            const pnlRowModes = [...document.querySelectorAll('#pnlWrap .pnl-tr')].map(x => x.dataset.mode);
+            const posRowModes = [...document.querySelectorAll('#posWrap .pos-tr')].map(x => x.dataset.mode);
             const filterTxt = (document.getElementById('tblFilterNow')||{}).textContent;
             const filterTitle = (document.getElementById('tblFilterNow')||{}).title || '';
             const filterNowEl = !!document.getElementById('tblFilterNow');
@@ -7630,6 +7633,8 @@ def t_ux_upgrade():
                            pnl: document.querySelectorAll('#pnlTable tbody tr').length,
                            rows: [...document.querySelectorAll('#fillTable tbody tr')].map(r => r.innerText.replace(/\\s+/g,' ').trim()),
                            fillRowModes: [...document.querySelectorAll('#fillWrap .fill-tr')].map(x => x.dataset.mode),
+                           pnlRowModes: [...document.querySelectorAll('#pnlWrap .pnl-tr')].map(x => x.dataset.mode),
+                           posRowModes: [...document.querySelectorAll('#posWrap .pos-tr')].map(x => x.dataset.mode),
                            ls: localStorage.getItem('kisDashTableMode'), filterTxt: (document.getElementById('tblFilterNow')||{}).textContent,
                            onBtn: document.getElementById('tblModeFilter').value};
             setTblFilter('all');
@@ -7666,15 +7671,16 @@ def t_ux_upgrade():
             state = orig; TBLF.mode = oF; ACCTM = oA; try { localStorage.removeItem('kisDashAcctMode'); } catch(e){}
             try { localStorage.setItem('kisDashTableMode', oF); } catch(e){}
             showLogTab('all'); showLogMode('all'); renderAcctPanel(orig); paintTblFilter(); renderLogs(orig);
-            return {nAll, chips, fillModes, filterTxt, filterTitle, filterNowEl, onAll, nLive, beforeTxt, afterTxt, afterSub, acctRowCount, acctLastK, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
+            return {nAll, chips, fillModes, pnlRowModes, posRowModes, filterTxt, filterTitle, filterNowEl, onAll, nLive, beforeTxt, afterTxt, afterSub, acctRowCount, acctLastK, lsA, onTab, tabs, kinds, condTabN, newTxt, newHidden, afterClick};
         })()""")
-        check("§14 표 모드 배지·필터 — 보유종목·실현손익 행마다 가상/모의/실전 색 배지 · 체결내역(#6757 모드 열 삭제)은 행 data-mode 로 필터 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `지금 보는 계좌: 모의 내역만` 문구 + 버튼 선택 상태 · localStorage 저장",
+        check("§14 표 모드 필터 — #7275 보유종목·종목별 실현손익 모드 열 삭제(모드 배지 0 · 행 data-mode 로 필터) · 체결내역(#6757)도 행 data-mode 로 필터 · 필터 전체↔모의 전환 시 해당 모드 행만 · 상단 `지금 보는 계좌: 모의 내역만` 문구 제거 + 버튼 선택 상태 · localStorage 저장",
               tui["nAll"]["fill"] == 2 and tui["nAll"]["pnl"] == 2 and tui["nAll"]["pos"] == 1
-              and "mode-dry" in " ".join(tui["chips"]) and "mode-live" in " ".join(tui["chips"])
+              and tui["chips"] == []
               and sorted(tui.get("fillModes") or []) == ["dry", "live"]
+              and sorted(tui.get("pnlRowModes") or []) == ["dry", "live"] and tui.get("posRowModes") == ["dry"]
               and (not tui["filterNowEl"]) and "tblFilterNow" not in src and tui["onAll"] == "all"
               and tui["nLive"]["pos"] == 1 and tui["nLive"]["fill"] == 1 and tui["nLive"]["pnl"] == 1
-              and tui["nLive"]["fillRowModes"] == ["live"]
+              and tui["nLive"]["fillRowModes"] == ["live"] and tui["nLive"]["pnlRowModes"] == ["live"] and tui["nLive"]["posRowModes"] == []
               and all("SK하이닉스" in r for r in tui["nLive"]["rows"])
               and tui["nLive"]["ls"] == "live" and tui["nLive"]["onBtn"] == "live"
               and "지금 보는 계좌:" not in src, str(tui)[:360])
@@ -8860,18 +8866,23 @@ def t_ux_upgrade():
               {code:'005930', name:'삼성전자', strategy:'scalp', strategy_name:'RSI 돌파 매수', qty:10, avg_price:70000, current:68800, ret_pct:-1.71, pnl_amount:-12000, opened_date:'20261227', held_days:2, mode:'dry', stop_px:67000, ladder_labels:['+7%','+12%','+18%','+25%'], ladder_flags:[false,false,false,false]}], pnl:[], fills:[]}}});
             const nm = document.querySelector('#posTable .pos-name');
             const nmB = document.querySelector('#posTable .pos-name b');
-            const chip = document.querySelector('#posTable .mode-chip');
+            const chipN = document.querySelectorAll('#posTable .mode-chip').length;
             const cols = document.querySelectorAll('#posTable colgroup col').length;
             const ths = [...document.querySelectorAll('#posTable thead th')].map(x => x.innerText.trim());
             const trs = [...document.querySelectorAll('#posTable tbody tr.pos-tr')];
-            const rets = trs.map(tr => tr.children[5] ? {t: tr.children[5].innerText.trim(), cls: tr.children[5].className} : null);
-            const pnls = trs.map(tr => tr.children[6] ? {t: tr.children[6].innerText.trim(), cls: tr.children[6].className} : null);
+            const rets = trs.map(tr => tr.children[4] ? {t: tr.children[4].innerText.trim(), cls: tr.children[4].className} : null);
+            const pnls = trs.map(tr => tr.children[5] ? {t: tr.children[5].innerText.trim(), cls: tr.children[5].className} : null);
+            const stratTd = trs[0] ? trs[0].children[0] : null;
+            const strat = stratTd ? stratTd.querySelector('.st-plain') : null;
+            const stratCs = strat ? getComputedStyle(strat) : null;
             const mt = document.getElementById('midTabs'), rf = document.getElementById('btnLogRefresh');
-            const r = {hasCols: cols === 8, ths: ths,
+            const r = {hasCols: cols === 7, ths: ths,
                        nameW: nm ? Math.round(nm.getBoundingClientRect().width) : 0,
                        nameFits: !!(nm && nmB && nmB.getBoundingClientRect().right <= nm.getBoundingClientRect().right + 0.5),
-                       chipNoOverlap: !!(chip && nm && chip.getBoundingClientRect().right <= nm.getBoundingClientRect().left + 0.5),
-                       chipTxt: chip ? chip.innerText.trim() : '',
+                       chipN: chipN,
+                       rowModes: trs.map(tr => tr.dataset.mode),
+                       stratTxt: strat ? strat.innerText.trim() : '',
+                       stratPlain: !!stratCs && stratCs.backgroundColor === 'rgba(0, 0, 0, 0)' && stratCs.borderTopWidth === '0px' && stratCs.paddingLeft === '0px' && stratCs.borderTopLeftRadius === '0px',
                        noBasis: document.querySelectorAll('#posTable .step, #posTable .pos-basis').length === 0 && !/손절/.test(document.getElementById('posWrap').innerText),
                        rets: rets, pnls: pnls,
                        noFilterTxt: !document.getElementById('tblFilterNow') && !/지금 보는 계좌/.test(document.getElementById('tblFilterWrap').innerText),
@@ -8879,9 +8890,11 @@ def t_ux_upgrade():
             state = oState; renderPositions(oState || {positions: []});
             return r;
         })()""")
-        check("#4099 → #4362·#4251 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · 손절/익절 기준 삭제 · 모드 배지↔종목명 비겹침 · 종목명(LS에코에너지) 잘림 없음 · 수익률·수익금액 색(양수 up·음수 down) · '지금 보는 계좌' 중복 문구 제거 · 상단 표 탭 줄 한 줄",
-              pos15["hasCols"] and pos15["ths"][3:] == ["수량", "평단", "수익률", "수익금액", "매수일"]
-              and pos15["chipNoOverlap"] and pos15["chipTxt"] == "가상" and pos15["nameW"] >= 70 and pos15["nameFits"]
+        check("#4099 → #4362·#4251 → #7275 보유종목 표 — 7컬럼(전략·종목·수량·평단·수익률·수익금액·매수일 · 모드 열 삭제) · 손절/익절 기준 삭제 · 모드 배지 0(행 data-mode 유지) · 전략은 배지 박스 없는 플레인 텍스트 · 종목명(LS에코에너지) 잘림 없음 · 수익률·수익금액 색(양수 up·음수 down) · '지금 보는 계좌' 중복 문구 제거 · 상단 표 탭 줄 한 줄",
+              pos15["hasCols"] and pos15["ths"] == ["전략", "종목", "수량", "평단", "수익률", "수익금액", "매수일"]
+              and pos15["chipN"] == 0 and pos15["rowModes"] == ["dry", "dry"]
+              and pos15["stratTxt"] == "수동" and pos15["stratPlain"]
+              and pos15["nameW"] >= 70 and pos15["nameFits"]
               and pos15["noBasis"] and pos15["noFilterTxt"] and pos15["midOne"]
               and pos15["rets"][0]["t"] == "+3.28%" and "up" in pos15["rets"][0]["cls"]
               and pos15["pnls"][0]["t"] == "+19,000원" and "up" in pos15["pnls"][0]["cls"]
@@ -16734,6 +16747,136 @@ def t_unfilled_tab_6081_ui():
             pass
 
 
+def t_strat_plain_cols_7275_ui():
+    """#7275 보유종목·종목별 실현손익 — 모드 열 삭제 · 전략 열 맨 앞 · 전략 글자 박스 해제(플레인 텍스트)."""
+    print("\n[15-2c] #7275 보유종목·종목별 실현손익 모드 열 삭제·전략 열 맨 앞 · 전략 배지 박스 해제(플레인 텍스트, 1440)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        print("  SKIP  Playwright 없음:", e)
+        return
+    src = open(DASH, encoding="utf-8").read()
+    rp = src.split("function renderPositions(s){", 1)[1].split("function renderSettings(s){", 1)[0]
+    rn = src.split("function renderSymbolPnl(s){", 1)[1].split("/* ---------- 우측 하단 로그", 1)[0]
+    sc = src.split("function stratChip(kind, name, title){", 1)[1].split("function logStratName(", 1)[0]
+    # ---------------- 1) 정적 검사
+    check("#7275 정적 — 보유종목·종목별 실현손익 헤더 `전략`이 첫 열(모드 열 없음) · 빈 행 colspan 7/6 · 두 함수에 mode-chip 없음 · 행 data-mode 유지",
+          '<th class="c-ctr">전략</th><th>종목</th><th class="num">수량</th><th class="num">평단</th><th class="num">수익률</th><th class="num">수익금액</th><th class="c-ctr">매수일</th>' in rp
+          and '<col class="pc-strat"><col class="pc-name"><col class="pc-qty"><col class="pc-avg"><col class="pc-ret"><col class="pc-pnl"><col class="pc-date">' in rp
+          and 'colspan="7"' in rp and 'colspan="6"' in rn
+          and '<th class="c-ctr">전략</th><th>종목</th><th class="num">매매</th><th class="c-ctr">승 / 패</th><th class="num">수익률</th><th class="num">실현손익</th>' in rn
+          and "mode-chip" not in rp and "mode-chip" not in rn and "modeChipShort" not in rp and "modeChipLabel" not in rn
+          and 'data-mode="${esc(normMode(p.mode || md))}"' in rp and 'data-mode="${esc(pmd(r))}"' in rn
+          and '#posTable .pc-mode' not in src and '#posTable .pc-strat{width:26%}' in src
+          and '#pnlTable th:nth-child(1){width:31%}' in src and '#pnlTable th:nth-child(7)' not in src,
+          "")
+    check("#7275 정적 — stratChip 이 배지 박스(.sb) 없이 플레인 텍스트(.st-plain + 그룹 색 글자) 반환 · CSS 에 배경·테두리·패딩·border-radius 없음 · docs/UI_RULES.md 에 #7275 기준 반영",
+          'class="st-plain ${pcls} sb-name"' in sc and 'class="sb ' not in sc
+          and '.st-plain{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}' in src
+          and '.st-plain.sp-sw{color:#d8bd7a}' in src and '.st-plain.sp-sc{color:#b3a8ff}' in src and '.st-plain.sp-mn{color:#8fd0bd}' in src
+          and '#7275' in open(os.path.join(HERE, "docs", "UI_RULES.md"), encoding="utf-8").read(), "")
+    # ---------------- 2) 실화면 — 1440×900
+    errors = []
+    p = browser = pg = None
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.6)
+        r = pg.evaluate("""(() => {
+            const orig = state, oF = TBLF.mode, oTab = (typeof midTab !== 'undefined') ? midTab : 'pos';
+            const s = {mode: 'dry', settings: {}, tables_by_mode: {
+              dry: {
+                positions: [
+                  {code:'005930', name:'삼성전자', strategy:'swing', strategy_name:'RSI 돌파 매수', qty:10, avg_price:70000, current:72000, ret_pct:2.86, pnl_amount:20000, opened_date:'20261224', held_days:5, mode:'dry'},
+                  {code:'000660', name:'SK하이닉스', strategy:'scalp', strategy_name:'수동 매수', qty:3, avg_price:180000, current:175000, ret_pct:-2.78, pnl_amount:-15000, opened_date:'20261227', held_days:2, mode:'dry'}],
+                realized_by_symbol: [{code:'005930', name:'삼성전자', strategy:'swing', strategy_names:['RSI 돌파 매수'], trades:2, wins:1, losses:1, ret_pct:1.25, pnl:12000}],
+                fills: [{ts:'2026-12-31T09:10:00', trade_date:'20261231', code:'005930', name:'삼성전자', side:'sell', side_label:'매도', strategy:'swing', strategy_name:'RSI 돌파 매수', qty:10, price:72000, amount:720000, pnl:20000, reason:'전략매도[RSI 돌파 매수]', mode:'dry'}],
+                unfilled: [{odno:'1', ts:'2026-12-31T09:20:00', trade_date:'20261231', code:'005930', name:'삼성전자', side:'buy', qty:10, remaining:10, price:70000, status:'접수', source:'manual', mode:'dry', note:'수동 매수(대시보드, 지정가)'}]
+              }, live: {positions:[], realized_by_symbol:[], fills:[], unfilled:[]}, real: {positions:[], realized_by_symbol:[], fills:[], unfilled:[]}
+            }};
+            state = s; TBLF.mode = 'all'; showPage('main'); showMidTab('pos');
+            renderPositions(s); renderSymbolPnl(s); renderFills(s); renderUnfilled(s);
+            const cs = el => getComputedStyle(el);
+            const plain = el => { if (!el) return null; const c = cs(el); return {bg: c.backgroundColor, bw: c.borderTopWidth, pad: c.paddingLeft + ' ' + c.paddingRight, rad: c.borderTopLeftRadius, txt: (el.innerText || '').trim(), cls: el.className}; };
+            const info = (id, wrap) => {
+              const tbl = document.querySelector(wrap + ' #' + id);
+              if (!tbl) return {missing: true};
+              const rows = [...tbl.querySelectorAll('tbody tr')].filter(tr => !tr.classList.contains('empty-row'));
+              const firstTd = rows.length ? rows[0].children[0] : null;
+              const ths = [...tbl.querySelectorAll('thead th')];
+              return {ths: ths.map(x => x.innerText.trim()),
+                      cols: tbl.querySelectorAll('colgroup col').length,
+                      tdCounts: rows.map(tr => tr.children.length),
+                      rowModes: [...tbl.querySelectorAll('tbody tr[data-mode]')].map(tr => tr.dataset.mode),
+                      modeChips: tbl.querySelectorAll('.mode-chip').length,
+                      plain: plain(rows.length ? rows[0].querySelector('td .st-plain') : null),
+                      firstTdClips: firstTd ? !!(firstTd.querySelector('.st-plain') && firstTd.querySelector('.st-plain').scrollWidth > firstTd.querySelector('.st-plain').clientWidth + 1) : null,
+                      firstTdFits: !!(firstTd && firstTd.querySelector('.st-plain') && firstTd.querySelector('.st-plain').getBoundingClientRect().right <= firstTd.getBoundingClientRect().right + 1),
+                      tblOver: tbl.scrollWidth > tbl.clientWidth + 1,
+                      headClips: ths.filter(th => th.scrollWidth > th.clientWidth + 1).map(th => th.innerText.trim())};
+            };
+            const out = {pos: info('posTable', '#posWrap'), pnl: info('pnlTable', '#pnlWrap'), fill: info('fillTable', '#fillWrap'), unf: info('unfTable', '#unfWrap')};
+            // 빈 상태 colspan
+            renderPositions({mode:'dry', tables_by_mode:{dry:{positions:[]}}});
+            const _pe = document.querySelector('#posTable .empty-row td');
+            out.posEmptyColspan = _pe ? _pe.getAttribute('colspan') : null;
+            renderSymbolPnl({mode:'dry', tables_by_mode:{dry:{realized_by_symbol:[]}}});
+            const _ne = document.querySelector('#pnlTable .empty-row td');
+            out.pnlEmptyColspan = _ne ? _ne.getAttribute('colspan') : null;
+            state = orig; TBLF.mode = oF; showMidTab(oTab || 'pos');
+            renderPositions(orig); renderSymbolPnl(orig); renderFills(orig); renderUnfilled(orig);
+            return out;
+        })()""")
+        _p = r["pos"]
+        check("#7275 실화면(1440×900) 보유종목 — 7열 `전략 | 종목 | 수량 | 평단 | 수익률 | 수익금액 | 매수일` · 모드 배지 0 · 행마다 data-mode · 전략 칸은 배경 투명·테두리 0·패딩 0·둥근 모서리 0 플레인 텍스트(RSI 돌파 매수·수동) · 잘림·가로 넘침 0 · 빈 행 colspan 7",
+              _p["ths"] == ["전략", "종목", "수량", "평단", "수익률", "수익금액", "매수일"] and _p["cols"] == 7
+              and _p["tdCounts"] == [7, 7] and _p["rowModes"] == ["dry", "dry"] and _p["modeChips"] == 0
+              and _p["plain"] and _p["plain"]["bg"] == "rgba(0, 0, 0, 0)" and _p["plain"]["bw"] == "0px"
+              and _p["plain"]["pad"] == "0px 0px" and _p["plain"]["rad"] == "0px" and _p["plain"]["txt"] == "RSI 돌파 매수"
+              and not _p["firstTdClips"] and _p["firstTdFits"] and not _p["tblOver"] and not _p["headClips"]
+              and r["posEmptyColspan"] == "7", str(_p)[:420])
+        _n = r["pnl"]
+        check("#7275 실화면(1440×900) 종목별 실현손익 — 6열 `전략 | 종목 | 매매 | 승 / 패 | 수익률 | 실현손익` · 모드 배지 0 · 행 data-mode · 전략 플레인 텍스트 · 잘림·가로 넘침 0 · 빈 행 colspan 6",
+              _n["ths"] == ["전략", "종목", "매매", "승 / 패", "수익률", "실현손익"]
+              and _n["tdCounts"] == [6] and _n["rowModes"] == ["dry"] and _n["modeChips"] == 0
+              and _n["plain"] and _n["plain"]["bg"] == "rgba(0, 0, 0, 0)" and _n["plain"]["bw"] == "0px"
+              and _n["plain"]["pad"] == "0px 0px" and _n["plain"]["rad"] == "0px" and _n["plain"]["txt"] == "RSI 돌파 매수"
+              and not _n["firstTdClips"] and _n["firstTdFits"] and not _n["tblOver"] and not _n["headClips"]
+              and r["pnlEmptyColspan"] == "6", str(_n)[:420])
+        _f = r["fill"]
+        check("#7275 실화면(1440×900) 체결내역·미체결내역 — 전략 첫 열 유지 · 전략 칸 배지 박스 해제(배경 투명·테두리 0·패딩 0·rad 0) · 잘림·가로 넘침 0",
+              _f["ths"] == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"]
+              and _f["modeChips"] == 0 and _f["plain"] and _f["plain"]["bg"] == "rgba(0, 0, 0, 0)" and _f["plain"]["bw"] == "0px"
+              and _f["plain"]["pad"] == "0px 0px" and _f["plain"]["rad"] == "0px" and _f["plain"]["txt"] == "RSI 돌파 매수"
+              and _f["firstTdFits"] and not _f["tblOver"] and not _f["headClips"]
+              and r["unf"]["ths"] == ["전략", "일시", "구분", "종목", "수량", "주문가", "취소"]
+              and r["unf"]["modeChips"] == 0 and r["unf"]["plain"] and r["unf"]["plain"]["bg"] == "rgba(0, 0, 0, 0)"
+              and r["unf"]["plain"]["bw"] == "0px" and r["unf"]["plain"]["pad"] == "0px 0px" and r["unf"]["plain"]["rad"] == "0px"
+              and r["unf"]["plain"]["txt"] == "수동" and r["unf"]["firstTdFits"] and not r["unf"]["tblOver"],
+              str({k: r.get(k) for k in ("fill", "unf")})[:460])
+        check("#7275 실화면 페이지 오류 0건", not errors, str(errors[:2])[:160])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#7275 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pg: pg.close()
+        except Exception:
+            pass
+        try:
+            if browser: browser.close()
+        except Exception:
+            pass
+        try:
+            if p: p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -16751,6 +16894,7 @@ def main():
         t_stock_finder_editor_5259_ui()
         t_sf_eok_7006_ui()
         t_sf_row_align_7028_ui()
+        t_strat_plain_cols_7275_ui()
         t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()
