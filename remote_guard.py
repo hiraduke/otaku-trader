@@ -85,6 +85,7 @@ REMOTE_VIEWER_GET_ALLOWLIST = frozenset(
     {
         "/",
         "/index.html",
+        "/assets/audio/fill_alert.wav",   # #7864 체결 알림음(체결수신1.wav)
         "/api/health",
         "/api/state",
         "/api/chart",
@@ -121,6 +122,7 @@ REMOTE_ADMIN_GET_ALLOWLIST = frozenset(
     {
         "/",
         "/index.html",
+        "/assets/audio/fill_alert.wav",   # #7864 체결 알림음(체결수신1.wav)
         "/api/health",
         "/api/auth/status",
         "/api/auth/sessions",

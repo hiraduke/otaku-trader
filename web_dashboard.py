@@ -40,6 +40,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "2.0.5"
 HERE = os.path.dirname(os.path.abspath(__file__))
+# #7864 체결 알림음 — 대표님 제공 체결수신1.wav (새 체결 감지 시 브라우저에서 재생 · 정적 서빙)
+FILL_SOUND_REL = "assets/audio/fill_alert.wav"
+FILL_SOUND_URL = "/" + FILL_SOUND_REL
 
 
 def _read_update_marker():
@@ -13435,7 +13438,7 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
   </div>
   <button type="button" class="btn xs cmp-toggle" id="btnCompare" title="가상 연습 · 모의 · 실전 병렬 비교 화면 열기">비교</button>
   <!-- #4105: 기존 [자동매매 시작]·[자동매매 멈추기] 버튼은 상단 바에서 제거(모드 개별 토글 + [전체 가동]·[전체 중지]로 단순화) — 기존 스크립트 호환용 숨김 자리는 헤더 아래 #runStateHost -->
-  <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="매수·매도 체결 알림음 (익절·손절 소리 구분)">체결음 켜짐</button>
+  <button class="btn xs sound-btn on" id="btnSound" aria-pressed="true" title="체결 알림음 (체결수신1.wav)">체결음 켜짐</button>
   <!-- #4050·#4051: [실전 계좌 — 실제 자금이 주문됩니다] 경고 배지와 [● 실행 중 · 가상 연습] 중복 배지는 상단 바에서 제거 -->
   <div class="clock" id="clock"></div>
   <!-- #4288-3: 날짜 옆 중복 [v2.0.5] 배지 제거 — 버전은 좌측 로고 밑 MARKET TERMINAL · v2.0.5 와 [버전 정보]·설정 하단에만 표시 -->
@@ -16207,68 +16210,39 @@ function toast(msg, bad, action){ const t=$("toast");
   }
   t.className="on"+(bad?" bad":""); clearTimeout(t._h); t._h=setTimeout(()=>{t.className="";}, action ? 7000 : 4200); t._at = Date.now(); }
 function clock(){ const d=new Date(); $("clock").textContent=d.toLocaleString("ko-KR",{hour12:false}); }
-/* ---------- 체결 알림음 (Web Audio API · 외부 파일/CDN 없음) ----------
-   #6137: 매수 = 밝은 2음 상승 차임 · 수익 매도 = 경쾌한 3음 상승 차임 · 손실 매도 = 부드러운 2음 하강음.
-   손익을 알 수 없는 매도는 중립(기본) 매도 차임으로 안전하게 폴백. 볼륨은 localStorage kisDashSoundVol(0~1). */
-const SND = {on: localStorage.getItem("kisDashSound") !== "0", ctx: null, seen: null, mode: null,
+/* ---------- 체결 알림음 (#7864 — 체결수신1.wav 파일 재생) ----------
+   새 체결(state.fills 신규)이 감지되면 assets/audio/fill_alert.wav 를 HTMLAudioElement 로 재생한다.
+   · 볼륨은 localStorage kisDashSoundVol(0~1) · 켜기/끄기는 상단 [체결음] 버튼(kisDashSound)
+   · 브라우저 자동재생 차단 등 재생 실패는 .play().catch(()=>{}) 로 조용히 무시한다(콘솔·UI 오류 없음)
+   · 연속 체결 폭주 방지를 위해 1초 쿨다운을 둔다(쿨다운 동안의 호출은 무시). */
+const FILL_SOUND_URL = "/assets/audio/fill_alert.wav";
+const FILL_SOUND_COOLDOWN_MS = 1000;
+const SND = {on: localStorage.getItem("kisDashSound") !== "0", seen: null, mode: null, audio: null, lastAt: 0,
   vol: (() => { const v = parseFloat(localStorage.getItem("kisDashSoundVol")); return isFinite(v) ? Math.min(1, Math.max(0, v)) : 1; })()};
-function soundCtx(){
-  try{
-    if (!SND.ctx){
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      SND.ctx = new AC();
-    }
-    if (SND.ctx.state === "suspended") SND.ctx.resume();
-    return SND.ctx;
-  }catch(e){ return null; }
-}
-function sndTone(freq, at, dur, type, vol, opt){
-  const c = soundCtx(); if (!c) return;
-  const o = opt || {};
-  const t0 = c.currentTime + at;
-  const osc = c.createOscillator(), g = c.createGain();
-  const peak = Math.max(0.0001, (vol == null ? 0.16 : vol) * SND.vol);
-  const attack = Math.min(o.attack == null ? 0.01 : o.attack, dur * 0.4);
-  osc.type = type || "sine"; osc.frequency.setValueAtTime(freq, t0);
-  g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(peak, t0 + attack);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  osc.connect(g); g.connect(c.destination);
-  osc.start(t0); osc.stop(t0 + dur + 0.03);
-}
-/* #6137 체결음 4종 — [주파수(Hz), 시작(초), 길이(초), 파형, 게인, 옵션] · 외부 음원 없이 순수 Web Audio 합성 */
-const SND_CUES = {
-  buy:     [[987.77, 0, 0.11, "triangle", 0.16], [1318.51, 0.09, 0.28, "triangle", 0.15]],                               // 매수 — 밝은 2음 상승 차임 (B5→E6)
-  profit:  [[1046.50, 0, 0.14, "sine", 0.15], [1318.51, 0.10, 0.14, "sine", 0.15], [1567.98, 0.20, 0.34, "sine", 0.16]], // 수익 매도 — 경쾌한 3음 상승 차임 (C6→E6→G6)
-  loss:    [[523.25, 0, 0.20, "sine", 0.09, {attack: 0.025}], [392.00, 0.16, 0.36, "sine", 0.085, {attack: 0.03}]],      // 손실 매도 — 부드러운 2음 하강 (C5→G4)
-  neutral: [[880.00, 0, 0.12, "sine", 0.11], [880.00, 0.11, 0.24, "sine", 0.10]]                                         // 손익 미상 매도 — 기본 매도 차임
-};
-function playFillSoundCue(kind){
-  (SND_CUES[kind] || SND_CUES.neutral).forEach(t => sndTone(t[0], t[1], t[2], t[3], t[4], t[5]));
+function fillSoundAudio(){
+  if (!SND.audio){
+    try { SND.audio = new Audio(FILL_SOUND_URL); SND.audio.preload = "auto"; } catch(e){ SND.audio = null; }
+  }
+  return SND.audio;
 }
 function playFillSound(side, reason, pnl){
   if (!SND.on) return;
-  if (side === "buy"){ playFillSoundCue("buy"); return; }
-  const r = String(reason || "");
-  const p = (pnl !== null && pnl !== undefined && pnl !== "" && isFinite(Number(pnl))) ? Number(pnl) : null;
-  /* #6137: 매도 손익 — pnl(수치) 우선 · 없으면 사유의 익절/손절 구분 · 둘 다 없으면 중립 기본 매도 차임 */
-  const profitReason = /익절|수익/.test(r) && !/손절|손실/.test(r);
-  const lossReason = /손절|트레일|청산|손실|stoploss|stop/i.test(r) && !/익절/.test(r);
-  let kind = "neutral";
-  if (p !== null && p > 0) kind = "profit";
-  else if (p !== null && p < 0) kind = "loss";
-  else if (profitReason) kind = "profit";
-  else if (lossReason) kind = "loss";
-  playFillSoundCue(kind);
+  const now = Date.now();
+  if (now - SND.lastAt < FILL_SOUND_COOLDOWN_MS) return;   // 1초 쿨다운 — 연속 체결 폭주 방지
+  SND.lastAt = now;
+  try {
+    const a = fillSoundAudio();
+    if (!a) return;
+    a.volume = (SND.vol == null ? 1 : SND.vol);
+    try { a.currentTime = 0; } catch(e){}
+    const pr = a.play();
+    if (pr && typeof pr.catch === "function") pr.catch(() => {});   // 자동재생 차단 등은 조용히 무시
+  } catch(e){}
 }
 function previewFillSound(kind){
   const keep = SND.on; SND.on = true;   // 미리듣기는 꺼짐 상태여도 사용자가 직접 누른 것이라 들려준다
-  try {
-    if (kind === "profit") playFillSound("sell", "익절", 1);
-    else if (kind === "loss") playFillSound("sell", "손절", -1);
-    else playFillSound("buy", "", null);
-  } finally { SND.on = keep; }
+  SND.lastAt = 0;                       // 미리듣기는 쿨다운을 무시
+  try { playFillSound("buy", "", null); } finally { SND.on = keep; }
 }
 function paintSoundSettings(){
   const sl = $("sndVol"), lb = $("sndVolVal");
@@ -16287,22 +16261,20 @@ function bindSoundSettings(){
   paintSoundSettings();
   sl.oninput = () => setSoundVolPct(sl.value);
   sl.onchange = () => previewFillSound("buy");   // 슬라이더를 놓으면 바뀐 볼륨으로 미리듣기
-  [["btnSndBuy", "buy"], ["btnSndProfit", "profit"], ["btnSndLoss", "loss"]].forEach(([id, kind]) => {
-    const el = $(id); if (el) el.onclick = () => previewFillSound(kind);
-  });
+  const pv = $("btnSndPreview"); if (pv) pv.onclick = () => previewFillSound("buy");
 }
 function paintSoundBtn(){
   const b = $("btnSound"); if (!b) return;
   b.textContent = SND.on ? "체결음 켜짐" : "체결음 꺼짐";
   b.classList.toggle("on", SND.on);
   b.setAttribute("aria-pressed", SND.on ? "true" : "false");
-  b.title = SND.on ? "체결 알림음 켜짐 — 누르면 끕니다 (매수·수익 매도·손실 매도 소리 구분 · 볼륨·미리듣기는 설정 > 계좌 설정)" : "체결 알림음 꺼짐 — 누르면 켭니다 (볼륨·미리듣기는 설정 > 계좌 설정)";
+  b.title = SND.on ? "체결 알림음 켜짐 — 누르면 끕니다 (체결 시 체결수신 알림음 재생 · 볼륨·미리듣기는 설정 > 계좌 설정)" : "체결 알림음 꺼짐 — 누르면 켭니다 (볼륨·미리듣기는 설정 > 계좌 설정)";
 }
 if ($("btnSound")) $("btnSound").onclick = () => {
   SND.on = !SND.on;
   localStorage.setItem("kisDashSound", SND.on ? "1" : "0");
   paintSoundBtn();
-  if (SND.on){ soundCtx(); playFillSound("buy", ""); toast("체결 알림음을 켰습니다."); }
+  if (SND.on){ SND.lastAt = 0; playFillSound("buy", ""); toast("체결 알림음을 켰습니다."); }
   else toast("체결 알림음을 껐습니다.");
 };
 paintSoundBtn();
@@ -23849,19 +23821,17 @@ function renderSettingsPage(){
       <div class="setnote">· <b>시세 조회 전용 실전키</b>를 고르면 시세·호가 조회만 실전투자 키로 하고 주문은 하지 않습니다. 모의 계좌의 초당 호출 제한을 피할 수 있습니다.</div>
     </div>
     <div class="gbox" id="soundSettingBox">
-      <div class="grp">체결 알림음 <span class="gsub">(외부 음원 없이 브라우저가 직접 합성 · 상단 [체결음] 버튼으로 켜고 끕니다)</span></div>
+      <div class="grp">체결 알림음 <span class="gsub">(체결수신1.wav · 상단 [체결음] 버튼으로 켜고 끕니다)</span></div>
       <div class="sound-ctl">
         <label for="sndVol">볼륨</label>
         <input type="range" id="sndVol" min="0" max="100" step="5" value="100" title="체결 알림음 볼륨">
         <span class="snd-val" id="sndVolVal">100%</span>
         <span class="sound-prev">
           <span class="lbl">미리듣기</span>
-          <button type="button" class="btn ghost xs" id="btnSndBuy" data-snd="buy" title="매수 체결음 — 밝은 2음 상승 차임">매수</button>
-          <button type="button" class="btn ghost xs" id="btnSndProfit" data-snd="profit" title="수익 매도 체결음 — 경쾌한 3음 상승 차임">수익 매도</button>
-          <button type="button" class="btn ghost xs" id="btnSndLoss" data-snd="loss" title="손실 매도 체결음 — 부드러운 2음 하강음">손실 매도</button>
+          <button type="button" class="btn ghost xs" id="btnSndPreview" title="체결 알림음 미리듣기">재생</button>
         </span>
       </div>
-      <div class="setnote">매수는 밝은 2음 상승 차임 · 수익 매도는 3음 상승 차임 · 손실 매도는 부드러운 2음 하강음 · 손익을 알 수 없는 매도는 기본 매도 차임이 울립니다.</div>
+      <div class="setnote">새 주문이 체결되면 이 알림음이 1회 재생됩니다. 연속 체결은 1초 쿨다운으로 한 번만 울립니다.</div>
     </div>
   </div>`;
   paintCollectScheduleForm();
@@ -34125,6 +34095,33 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _send_fill_sound(self):
+        """#7864 체결 알림음 — assets/audio/fill_alert.wav 를 audio/wav 로 서빙한다(로그인 후 접근, Range 지원)."""
+        fp = os.path.join(HERE, *FILL_SOUND_REL.split("/"))
+        try:
+            with open(fp, "rb") as f:
+                body = f.read()
+        except OSError:
+            return self._err("체결 알림음 파일을 찾을 수 없습니다.", 404)
+        total = len(body)
+        extra = {"Accept-Ranges": "bytes"}
+        rng = str(self.headers.get("Range") or "").strip()
+        if rng.startswith("bytes=") and "," not in rng:
+            try:
+                a, b = rng[6:].split("-", 1)
+                if a == "":
+                    start, end = max(0, total - int(b)), total - 1
+                else:
+                    start = int(a)
+                    end = int(b) if b else total - 1
+                if 0 <= start <= end < total:
+                    extra["Content-Range"] = "bytes %d-%d/%d" % (start, end, total)
+                    self._send(body[start:end + 1], 206, "audio/wav", extra)
+                    return
+            except (TypeError, ValueError):
+                pass
+        self._send(body, 200, "audio/wav", extra)
+
     def _json(self, obj, code=200, extra=None):
         self._send(json.dumps(obj, ensure_ascii=False).encode("utf-8"), code,
                    "application/json; charset=utf-8", extra)
@@ -34688,6 +34685,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 self._send(HTML.encode("utf-8"), 200, "text/html; charset=utf-8")
+            elif path == FILL_SOUND_URL:
+                self._send_fill_sound()
             elif path == "/api/health":
                 self._json({"ok": True, "service": "kis-paper-bot-dashboard",
                             "version": VERSION, "port": self.server.server_port,
