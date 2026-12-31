@@ -5644,17 +5644,17 @@ def t11_holdings_logs_4362():
     """#4362·#4251 보유종목 표(수익률·수익금액 2컬럼 · 손절/익절 기준 삭제 · 모드 비겹침) + #4268 체결 로그 수량·체결가·종목명 + #4277 다크 툴팁 + #4268 4번 하단 줄 잘림."""
     print("\n[11] #4362·#4251·#4268·#4277 보유종목 표 개편 · 체결 로그 가독성 · 다크 툴팁")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#4362·#4251 정적 — 보유종목 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · pc-ret/pc-pnl colgroup · 손절/익절 기준(pc-basis·basis·pos-basis) 삭제 · 수익색 cls()",
+    check("#4362·#4251 → #7275 정적 — 보유종목 7컬럼(전략·종목·수량·평단·수익률·수익금액·매수일 · 모드 열 삭제) · pc-strat 맨 앞 colgroup · 손절/익절 기준(pc-basis·basis·pos-basis) 삭제 · 수익색 cls() · 모드 배지 규칙 없음",
           '<th class="num">수익률</th><th class="num">수익금액</th>' in src
-          and '<col class="pc-ret"><col class="pc-pnl">' in src
+          and '<col class="pc-strat"><col class="pc-name">' in src and '<col class="pc-ret"><col class="pc-pnl">' in src
           and 'pc-basis' not in src and 'pos-basis' not in src and '손절 / 익절 기준' not in src
           and 'const pret = p =>' in src and 'const pamt = p =>' in src
           and '${pct(pret(p))}' in src and '${signedWon(pamt(p))}' in src
           and '${cls(pret(p))}' in src and '${cls(pamt(p))}' in src
-          and '#posTable .pc-mode{width:6.5%}' in src and '#posTable .pc-strat{width:19.5%}' in src
+          and '#posTable .pc-mode' not in src and '#posTable .pc-strat{width:26%}' in src
           and '#posTable .pc-ret{width:12%}' in src and '#posTable .pc-pnl{width:16%}' in src
           and '#posTable .pc-date{width:9%}' in src
-          and '#posTable .mode-chip{font-size:12px;padding:0 1px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' in src
+          and '#posTable .mode-chip' not in src and 'class="st-plain ${pcls} sb-name"' in src
           and '#posTable .pos-held{' in src,
           "")
     check("#4622 → #5762~#5767 정적 — 체결 로그 2줄 정본(1줄 전략명+매수/매도 · 2줄 종목명 수량주 가격원 + 매도 수익률·수익금) · 상단 1줄 탭(자동 스크롤 스위치 숨김 #5656) · 방향 필터는 드롭다운(logSideTabs) · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
@@ -5726,39 +5726,41 @@ def t11_holdings_logs_4362():
             const ths = [...tbl.querySelectorAll('thead th')].map(x => x.innerText.trim());
             const trs = [...tbl.querySelectorAll('tbody tr.pos-tr')];
             const chip = tbl.querySelector('.mode-chip'), nm = tbl.querySelector('.pos-name'), nmB = tbl.querySelector('.pos-name b');
+            const sp = tbl.querySelector('td .st-plain');
+            const spCs = sp ? getComputedStyle(sp) : null;
             const c1 = trs[0].children, c2 = trs[1].children;
             const out = {
               ths, cols: tbl.querySelectorAll('colgroup col').length,
               noBasis: tbl.querySelectorAll('.step, .pos-basis').length === 0 && !/손절|익절 기준/.test(tbl.innerText),
-              chipTxt: chip ? chip.innerText.trim() : '',
-              noOverlap: !!(chip && nm && R(chip).right <= R(nm).left + 0.5),
+              modeChip: !!chip,
+              stratPlain: !!spCs && spCs.backgroundColor === 'rgba(0, 0, 0, 0)' && spCs.borderTopWidth === '0px' && spCs.paddingLeft === '0px' && spCs.borderTopLeftRadius === '0px',
               nameTxt: nmB ? nmB.innerText.trim() : '', nameW: nm ? Math.round(R(nm).width) : 0,
               nameFits: !!(nm && nmB && R(nmB).right <= R(nm).right + 0.5),
               tblOver: tbl.scrollWidth > tbl.clientWidth + 1, tblSw: tbl.scrollWidth, tblCw: tbl.clientWidth,
-              ret1: c1[5].innerText.trim(), ret1Cls: c1[5].className, pnl1: c1[6].innerText.trim(), pnl1Cls: c1[6].className,
-              ret2: c2[5].innerText.trim(), ret2Cls: c2[5].className, pnl2: c2[6].innerText.trim(), pnl2Cls: c2[6].className,
-              pnl1Clip: c1[6].scrollWidth > c1[6].clientWidth + 1,
-              ret1Clip: c1[5].scrollWidth > c1[5].clientWidth + 1,
-              date1: c1[7].innerText.replace(/\s+/g, ' ').trim(),
-              date1Clip: c1[7].scrollWidth > c1[7].clientWidth + 1,
-              qty1Clip: c1[3].scrollWidth > c1[3].clientWidth, avg1Clip: c1[4].scrollWidth > c1[4].clientWidth,
-              strat1: c1[2].innerText.trim(), strat1Clip: !!(c1[2].querySelector('.sb-name') && c1[2].querySelector('.sb-name').scrollWidth > c1[2].querySelector('.sb-name').clientWidth + 1),
-              strat2: c2[2].innerText.trim(), strat2Clip: !!(c2[2].querySelector('.sb-name') && c2[2].querySelector('.sb-name').scrollWidth > c2[2].querySelector('.sb-name').clientWidth + 1),
+              ret1: c1[4].innerText.trim(), ret1Cls: c1[4].className, pnl1: c1[5].innerText.trim(), pnl1Cls: c1[5].className,
+              ret2: c2[4].innerText.trim(), ret2Cls: c2[4].className, pnl2: c2[5].innerText.trim(), pnl2Cls: c2[5].className,
+              pnl1Clip: c1[5].scrollWidth > c1[5].clientWidth + 1,
+              ret1Clip: c1[4].scrollWidth > c1[4].clientWidth + 1,
+              date1: c1[6].innerText.replace(/\s+/g, ' ').trim(),
+              date1Clip: c1[6].scrollWidth > c1[6].clientWidth + 1,
+              qty1Clip: c1[2].scrollWidth > c1[2].clientWidth, avg1Clip: c1[3].scrollWidth > c1[3].clientWidth,
+              strat1: c1[0].innerText.trim(), strat1Clip: !!(c1[0].querySelector('.sb-name') && c1[0].querySelector('.sb-name').scrollWidth > c1[0].querySelector('.sb-name').clientWidth + 1),
+              strat2: c2[0].innerText.trim(), strat2Clip: !!(c2[0].querySelector('.sb-name') && c2[0].querySelector('.sb-name').scrollWidth > c2[0].querySelector('.sb-name').clientWidth + 1),
               headClips: [...tbl.querySelectorAll('thead th')].filter(th => th.scrollWidth > th.clientWidth + 1).map(th => th.innerText.trim()),
               nodeCount: trs.length
             };
             renderPositions(state || {});
             return out;
         })()""")
-        check("#4362·#4251 → #5728 1440px 보유종목 표 — 8컬럼(모드·종목·전략·수량·평단·수익률·수익금액·매수일) · `손절/익절 기준` 없음 · 모드 배지 `가상`↔`LS에코에너지` 비겹침 · 전략 `수동` 간결 배지 · 종목명·헤더·전략·매수일 잘림 없음 · 표 가로 넘침 0",
-              pos["ths"] == ["모드", "종목", "전략", "수량", "평단", "수익률", "수익금액", "매수일"]
-              and pos["cols"] == 8 and pos["noBasis"] and pos["nodeCount"] == 2
-              and pos["chipTxt"] == "가상" and pos["noOverlap"] and pos["nameW"] >= 70
+        check("#4362·#4251 → #5728 → #7275 1440px 보유종목 표 — 7컬럼(전략·종목·수량·평단·수익률·수익금액·매수일) · `손절/익절 기준` 없음 · 모드 배지 없음 · 전략 `수동`·`RSI 돌파 매수` 플레인 텍스트(박스 없음) · 종목명·헤더·전략·매수일 잘림 없음 · 표 가로 넘침 0",
+              pos["ths"] == ["전략", "종목", "수량", "평단", "수익률", "수익금액", "매수일"]
+              and pos["cols"] == 7 and pos["noBasis"] and pos["nodeCount"] == 2
+              and not pos["modeChip"] and pos["stratPlain"] and pos["nameW"] >= 70
               and pos["nameTxt"] == "LS에코에너지" and pos["nameFits"] and not pos["tblOver"]
               and pos["strat1"] == "수동" and not pos["strat1Clip"] and pos["strat2"] == "RSI 돌파 매수" and not pos["strat2Clip"] and not pos["date1Clip"] and not pos["headClips"]
               and not pos["qty1Clip"] and not pos["avg1Clip"]
               and pos["date1"].startswith("12.24") and "5일" in pos["date1"],
-              str({k: pos[k] for k in ("ths", "noOverlap", "nameW", "nameFits", "tblSw", "tblCw", "date1", "date1Clip", "strat1", "strat1Clip", "strat2", "strat2Clip", "qty1Clip", "avg1Clip", "headClips")})[:460])
+              str({k: pos[k] for k in ("ths", "cols", "modeChip", "stratPlain", "nameW", "nameFits", "tblSw", "tblCw", "date1", "date1Clip", "strat1", "strat1Clip", "strat2", "strat2Clip", "qty1Clip", "avg1Clip", "headClips")})[:460])
         check("#4362·#4251 수익률·수익금액 — 양수 빨강(up)·음수 파랑(down) 기존 수익색 규칙 · 값 잘림 없음",
               pos["ret1"] == "+3.28%" and "up" in pos["ret1Cls"] and pos["pnl1"] == "+19,000원" and "up" in pos["pnl1Cls"]
               and pos["ret2"] == "-1.68%" and "down" in pos["ret2Cls"] and pos["pnl2"] == "-3,600원" and "down" in pos["pnl2Cls"]
