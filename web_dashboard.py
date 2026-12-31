@@ -10641,8 +10641,11 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .lrow .l-chg{text-align:right;font-size:10px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .lrow .l-mult{text-align:right;font-size:9.5px;color:#9aa3af;font-variant-numeric:tabular-nums;white-space:nowrap}
 .lim-up{display:inline-block;margin-left:2px;padding:0;border:0;background:none;color:inherit;
-  font-size:9px;line-height:1.3;vertical-align:middle;letter-spacing:0;filter:drop-shadow(0 0 2px rgba(255,196,96,.35))}
-.lim-up.big{font-size:11px;margin-left:4px}
+  line-height:1;vertical-align:middle;letter-spacing:0;filter:drop-shadow(0 0 2px rgba(251,191,36,.45))}
+/* #7356 관심종목 상한가 — '상한' 글자 대신 인라인 황금색 크라운 SVG 아이콘 */
+.lim-up .lim-up-crown{display:block;width:13px;height:13px}
+.lim-up.big{margin-left:4px}
+.lim-up.big .lim-up-crown{width:14px;height:14px}
 /* #3373~#3378: 시장 배지 전용 클래스(.mkt) — 선택 버튼의 .on.mk(시장가)와 클래스가 겹치지 않게 분리 */
 .mkt{display:inline-block;width:11px;height:11px;line-height:11px;text-align:center;font-size:8px;font-weight:500;border-radius:2px;margin-right:3px;vertical-align:middle;flex:0 0 auto;box-sizing:border-box}
 .mkt-p{background:#22303f;color:#8fb6de;border:1px solid #33475c}
@@ -12972,7 +12975,7 @@ body{background:var(--bg-outer)}
 .rail .rail-bottom button{padding:9px 0;font-size:12px}
 /* #6967: 1101~1559px 좁은 세로 레일(56px)에서는 버튼 테두리 1px이 들어가도 '버전 정보·다시 켜기' 글자가 테두리를 넘지 않게 11px */
 @media (min-width:1101px) and (max-width:1559px){.rail .rail-bottom button{font-size:11px;letter-spacing:-.1px}}
-.lim-up{padding:0 3px;border:1px solid #6b5324;border-radius:3px;background:#2a2112;color:#f0c069;font-size:9.5px;line-height:1.45;filter:none}
+.lim-up{padding:0;border:0;border-radius:0;background:none;line-height:1;filter:drop-shadow(0 0 3px rgba(251,191,36,.5))}
 .struct-grow .gedit{padding:2px 6px;font-size:11px;white-space:nowrap}
 /* 3) 하위 탭 가독성 (#4120·#4121) — 미선택 탭 영역 살짝 연한 톤 · 선택 탭 밝은 배경/강조선 · 호버 표시 */
 .subtabs{border:1px solid #3a4a5c;border-radius:6px;background:#1d2631;overflow:hidden}
@@ -13223,7 +13226,7 @@ button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 #leftList .lrow .l-name b .l-nm{display:inline;white-space:nowrap;font-size:13px;color:inherit;line-height:1.15}
 #leftList .lrow .l-name .l-badge-line{display:inline-flex;align-items:center;min-width:0;height:auto;margin-top:0;flex:0 0 auto}
 #leftList .lrow .l-name .wl-badge{font-size:12px;line-height:14px;padding:0 2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#leftList .lrow .l-name b .lim-up{display:inline;padding:0;border:0;background:none;line-height:inherit;margin-left:2px;white-space:nowrap}
+#leftList .lrow .l-name b .lim-up{display:inline-block;vertical-align:middle;padding:0;border:0;background:none;line-height:1;margin-left:2px;white-space:nowrap}
 /* #6983~#6986 좌하단 전략 칸 — 매수·매도 각각 독립 세로 스크롤바 · 바깥 공통 스크롤바 제거 · 각 섹션 제목 줄은 스크롤해도 위 고정 */
 .strat-sum{overflow:hidden!important;scrollbar-width:none!important;gap:4px}
 .strat-sum::-webkit-scrollbar{width:0!important;height:0!important;display:none}
@@ -17707,8 +17710,16 @@ function isLimitUp(chg){
   const v = Number(chg);
   return !isNaN(v) && v >= LIMIT_UP_PCT;
 }
+/* #7356 관심종목 상한가 — '상한' 글자 대신 황금색 크라운 SVG 아이콘(외부 이미지·이모지 의존 없음) */
+const LIMIT_UP_CROWN_SVG = `<svg class="lim-up-crown" viewBox="0 0 24 24" width="13" height="13" role="img" aria-label="상한가" focusable="false" xmlns="http://www.w3.org/2000/svg">`
+  + `<path fill="#fbbf24" stroke="#f59e0b" stroke-width="1.1" stroke-linejoin="round" d="M3 16.8 1.8 6.5l5.8 3.9L12 4l4.4 6.4 5.8-3.9L21 16.8z"/>`
+  + `<circle cx="1.8" cy="6.5" r="1.2" fill="#fde68a" stroke="#f59e0b" stroke-width="0.8"/>`
+  + `<circle cx="12" cy="4" r="1.3" fill="#fde68a" stroke="#f59e0b" stroke-width="0.8"/>`
+  + `<circle cx="22.2" cy="6.5" r="1.2" fill="#fde68a" stroke="#f59e0b" stroke-width="0.8"/>`
+  + `<rect x="3" y="18" width="18" height="2.6" rx="1.2" fill="#f59e0b"/>`
+  + `</svg>`;
 function limitUpBadge(chg, big){
-  return isLimitUp(chg) ? `<span class="lim-up${big ? " big" : ""}" title="상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다">상한</span>` : "";
+  return isLimitUp(chg) ? `<span class="lim-up${big ? " big" : ""}" title="상한가">${LIMIT_UP_CROWN_SVG}</span>` : "";
 }
 /* 코스피=P / 코스닥=Q 1글자 배지 */
 function marketBadge(market){
@@ -17930,7 +17941,7 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
         const wantLim = isLimitUp(v.chg);
         if (wantLim && !oldLim){
           const sp = document.createElement("span"); sp.className = "lim-up";
-          sp.title = "상한가 — 오늘 가격제한폭(+30%)까지 올랐습니다"; sp.textContent = "상한"; nm.appendChild(sp);
+          sp.title = "상한가"; sp.innerHTML = LIMIT_UP_CROWN_SVG; nm.appendChild(sp);
         } else if (!wantLim && oldLim) oldLim.remove();
       }
       el.classList.toggle("sel", CH.symbol === r.code);
