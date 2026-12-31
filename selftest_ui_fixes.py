@@ -1552,17 +1552,17 @@ def t5_chart_order_lines():
               and ".col-qx{display:none;" in css and ".col-item.open .col-qx{display:inline-flex}" in css
               and ".col-bar{" not in css,
               "")
-        check("#2800·#5613 주문선 라벨 위치 분리(CSS) — .col-tag 우측 4px → 좌측 4px(left:4px;right:auto) · 호버 컨트롤 바 없음",
-              ".col-tag{position:absolute;left:4px;right:auto;top:-10px;" in css
+        check("#2800·#5613·#6750 주문선 라벨 위치 분리(CSS) — .col-tag 우측 4px → 좌측 4px(left:4px;right:auto) · 슬림 높이 18px(top:-9px) · 호버 컨트롤 바 없음",
+              ".col-tag{position:absolute;left:4px;right:auto;top:-9px;" in css
               and ".col-tag{position:absolute;right:4px" not in css
               and ".col-bar{" not in css,
               "")
-        check("#2800 라벨 색·스타일 구분(CSS) — 상태 점(::before 7px 원형 · 50%) · 선색 왼쪽 3px 강조 테두리 · 반투명 틴트 배경(미체결=속 찬 ●, 초안=빈 링)",
-              ".col-badge::before{content:\"\";display:inline-block;width:7px;height:7px;border-radius:50%" in css
-              and "border:1.5px solid #ff9fb0;background:transparent" in css
+        check("#2800·#6750 라벨 색·스타일 구분(CSS) — 상태 점(::before 6px 원형 · 50% · 1px 링) · 선색 왼쪽 2px 강조 테두리 · 반투명 틴트 배경(미체결=속 찬 ●, 초안=빈 링)",
+              ".col-badge::before{content:\"\";display:inline-block;width:6px;height:6px;border-radius:50%" in css
+              and "border:1px solid #ff9fb0;background:transparent" in css
               and ".col-item.col-pending .col-badge::before{background:#ff9fb0" in css
               and ".col-item.sell.col-pending .col-badge::before{background:#86bcff" in css
-              and "border:1px solid rgba(212,144,156,.82);border-left-width:3px" in css
+              and "border:1px solid rgba(212,144,156,.72);border-left-width:2px" in css
               and "background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%)" in css
               and "background:linear-gradient(90deg,rgba(127,182,255,.20),rgba(13,17,23,.92) 62%)" in css,
               "")
@@ -1859,8 +1859,8 @@ def t5_chart_order_lines():
             const cs = getComputedStyle(b, '::before');
             return {bg: cs.backgroundColor, bw: cs.borderTopWidth, w: cs.width, h: cs.height, r: cs.borderRadius,
                     tagLeft: getComputedStyle(document.querySelector('#chartOrderLines .col-item.col-draft .col-tag')).left}; })()""")
-        check("#2800 초안 라벨 — 차트 왼쪽 끝(left:4px) + 빈 링 상태 점(○: 속 비어 있음 · 테두리 점)으로 미체결(●)과 구분",
-              ddot["tagLeft"] == "4px" and ddot["w"] == "7px" and ddot["h"] == "7px" and ddot["r"] == "50%"
+        check("#2800·#6750 초안 라벨 — 차트 왼쪽 끝(left:4px) + 빈 링 상태 점(○: 6px · 1px 링 · 속 비어 있음)으로 미체결(●)과 구분",
+              ddot["tagLeft"] == "4px" and ddot["w"] == "6px" and ddot["h"] == "6px" and ddot["r"] == "50%"
               and ddot["bg"] in ("rgba(0, 0, 0, 0)", "transparent")
               and float(str(ddot["bw"]).replace("px", "")) >= 1, str(ddot))
 
@@ -2014,9 +2014,9 @@ def t5_chart_order_lines():
               sep["guide"] is not None and "25,400" in sep["guide"]["text"]
               and sep["rel"]["right"] < sep["panMid"] and sep["hGap"] is not None and sep["hGap"] >= 300
               and sep["left"] == "4px", str(sep)[:260])
-        check("#2800 미체결 라벨 상태 점(●) — 속 찬 7px 원형 점 + 선색 왼쪽 3px 강조 테두리로 진입전략 붉은 삼각 라벨과 구분",
-              sep["dotRadius"] == "50%" and sep["dotW"] == "7px" and sep["dotH"] == "7px"
-              and sep["dotBg"] not in ("rgba(0, 0, 0, 0)", "transparent") and sep["borderLeftW"] == "3px",
+        check("#2800·#6750 미체결 라벨 상태 점(●) — 속 찬 6px 원형 점 + 선색 왼쪽 2px 강조 테두리로 진입전략 붉은 삼각 라벨과 구분",
+              sep["dotRadius"] == "50%" and sep["dotW"] == "6px" and sep["dotH"] == "6px"
+              and sep["dotBg"] not in ("rgba(0, 0, 0, 0)", "transparent") and sep["borderLeftW"] == "2px",
               str(sep)[:260])
 
         # --- 9) #3517 미체결 라인 드래그 → pointerup 즉시 확인창 없이 /api/order_modify 정정
@@ -9903,6 +9903,17 @@ def t24_orderline_style_and_buy_eod_5947():
           and "rgba(255,209,102,.35)" not in css          # col-selbar 노란 glow 제거
           and "shadowBlur" not in js and "filter:drop-shadow" not in css,
           "")
+    check("#6750(대표님) 정적 — 1px 점선/실선 규칙 유지 + 선 시각 두께 헤어라인(scaleY .5 · 히트 영역 .col-hit 12px 불변) · 라벨 박스 슬림(height 18px·top -9px·왼쪽 2px·padding 0 5px 0 4px·radius 2px·line-height 16px·테두리 톤 .72) · 상태 점 6px/1px 링 · ✓ 원 13px · 라벨 쌓기 LH 18",
+          ".col-line{transform:scaleY(.5);transform-origin:0 0}" in css
+          and ".col-hit{position:absolute;left:0;right:0;top:-6px;height:12px;pointer-events:auto;" in css
+          and ".col-tag{position:absolute;left:4px;right:auto;top:-9px;height:18px;display:inline-flex;align-items:center;gap:3px;padding:0 5px 0 4px;border-radius:2px;" in css
+          and "border:1px solid rgba(212,144,156,.72);border-left-width:2px;" in css
+          and "font-size:12px;line-height:16px;white-space:nowrap;" in css
+          and ".col-badge::before{content:\"\";display:inline-block;width:6px;height:6px;border-radius:50%" in css
+          and "border:1px solid #ff9fb0;background:transparent" in css
+          and ".col-selchk{display:none;align-items:center;justify-content:center;width:13px;height:13px;" in css
+          and "const LH = 18, GAP = 2;" in js,
+          "")
     check("#5953 정적 — 초안 생성 시각(createdAt·createdDate KST) 기록·저장·복원(메타 없는 기존 저장분은 확인 시점 날짜 부여) · reconcileBuyDraftsEod(오늘>createdDate 또는 오늘==createdDate && KST >= 20:00 → 매수 초안만 제거 · rebuild→saveDrafts · broadcast) · fillQuickOptions/sync/reloadFromPeers 훅 · 테스트 시계 주입(_setNow)",
           "const BUY_EOD_MINUTES = 20 * 60;" in js
           and "createdAt: t0, createdDate: kstDateStr(t0)" in js
@@ -10005,6 +10016,31 @@ def t24_orderline_style_and_buy_eod_5947():
               and st0["pending"]["lw"] == "1px" and st0["pending"]["ls"] == "solid"
               and st0["pending"]["lineShadow"] == "none" and st0["pending"]["lineFilter"] == "none",
               str({"draft": buy_dom, "pending": st0["pending"]})[:420])
+        # #6750(대표님): 매수·주문선 및 라벨 박스 슬림화 — 1px 규칙 유지 + 시각 두께 헤어라인(scaleY .5) · 라벨 높이/테두리/패딩 축소
+        _SLIM_JS = r"""(() => {
+            const inf = it => { if (!it) return null; const line = it.querySelector('.col-line'), tag = it.querySelector('.col-tag');
+              const cl = getComputedStyle(line), ct = getComputedStyle(tag), tr = tag.getBoundingClientRect();
+              const chk = it.querySelector('.col-selchk'), bs = getComputedStyle(it.querySelector('.col-badge'), '::before');
+              return {lw: cl.borderTopWidth, ls: cl.borderTopStyle, tf: cl.transform, lineH: Math.round(line.getBoundingClientRect().height * 100) / 100,
+                      tagH: Math.round(tr.height * 100) / 100, tagTop: ct.top, tagPad: ct.padding, tagBL: ct.borderLeftWidth,
+                      tagRadius: ct.borderTopLeftRadius, tagLH: ct.lineHeight, tagFS: ct.fontSize,
+                      dotW: bs.width, dotH: bs.height, dotBW: bs.borderTopWidth,
+                      chkW: chk ? getComputedStyle(chk).width : ''}; };
+            return {buy: inf(document.querySelector('#chartOrderLines .col-item.col-draft.kind-buy')),
+                    pending: inf(document.querySelector('#chartOrderLines .col-item.col-pending'))};
+        })()"""
+        sl0 = pg.evaluate(_SLIM_JS)
+        check("#6750 비선택 실화면 — 선은 1px 점선/실선 그대로 + scaleY(0.5) 헤어라인(렌더 두께 0.5px) · 라벨 박스 높이 18px·top -9px·padding 0 5px 0 4px·왼쪽 테두리 2px·radius 2px·line-height 16px·글자 12px · 상태 점 6px(1px 링) · ✓ 원 13px",
+              sl0["buy"] and sl0["buy"]["lw"] == "1px" and sl0["buy"]["ls"] == "dashed"
+              and sl0["buy"]["tf"] == "matrix(1, 0, 0, 0.5, 0, 0)" and sl0["buy"]["lineH"] == 0.5
+              and sl0["pending"] and sl0["pending"]["lw"] == "1px" and sl0["pending"]["ls"] == "solid"
+              and sl0["pending"]["tf"] == "matrix(1, 0, 0, 0.5, 0, 0)" and sl0["pending"]["lineH"] == 0.5
+              and sl0["buy"]["tagTop"] == "-9px"
+              and all(x["tagH"] == 18 and x["tagPad"] == "0px 5px 0px 4px"
+                      and x["tagBL"] == "2px" and x["tagRadius"] == "2px" and x["tagLH"] == "16px" and x["tagFS"] == "12px"
+                      and x["dotW"] == "6px" and x["dotH"] == "6px" and x["dotBW"] == "1px" and x["chkW"] == "13px"
+                      for x in (sl0["buy"], sl0["pending"])),
+              str(sl0)[:460])
 
         # 2) 단일 선택(초안 1개) — 1px 점선 유지 · 색상만 노란색(#ffd166) · 굵기/스타일 변화 0 · 글로우 0 · 라벨 박스 은은한 톤 강조
         pg.evaluate("(id) => ChartOrderLines._toggleSelect(id)", buy_row["id"])
@@ -10054,6 +10090,14 @@ def t24_orderline_style_and_buy_eod_5947():
               and st2["pending"]["lineShadow"] == "none" and st2["pending"]["tagShadow"] == "none" and st2["pending"]["lineFilter"] == "none"
               and st2["bar"] and st2["bar"]["on"] and st2["bar"]["shadow"] == "none" and "일괄 선택 2개" in st2["bar"]["txt"],
               str(st2)[:460])
+        sl2 = pg.evaluate(_SLIM_JS)
+        check("#6750 선택 상태(단일·다중)에서도 같은 슬림 규칙 — 초안(점선)·미체결(실선) 모두 1px 유지 + scaleY(0.5) 헤어라인 · 라벨 높이 18px·왼쪽 테두리 2px·노란 1px 테두리 · ✓ 원 13px",
+              sl2["buy"] and sl2["buy"]["lw"] == "1px" and sl2["buy"]["ls"] == "dashed"
+              and sl2["buy"]["tf"] == "matrix(1, 0, 0, 0.5, 0, 0)"
+              and sl2["pending"] and sl2["pending"]["lw"] == "1px" and sl2["pending"]["ls"] == "solid"
+              and sl2["pending"]["tf"] == "matrix(1, 0, 0, 0.5, 0, 0)"
+              and all(x["tagH"] == 18 and x["tagBL"] == "2px" and x["chkW"] == "13px" for x in (sl2["buy"], sl2["pending"])),
+              str(sl2)[:420])
         pg.evaluate("ChartOrderLines._clearSelection(true)")
         time.sleep(0.25)
 
@@ -11258,11 +11302,14 @@ def t27_marker_bubble_cond_6568():
     print("\n[27] #6648~#6679 마커 정보창 `비고` — 열 순서 시각|체결가|주문|체결|남음|비고 · 일반 체결 `체결` · 정정 체결 `00 호가 > 00 호가` · 체결 일시 날짜(ts) 표시")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
     bub_js = src[src.index("function chMarkerTsShort(it){"):src.index("function paintChartInfo(")]
-    check("#6675~#6679 static — 삼각형 마커 표: `조건` 열 → `비고` 로 이름 변경·`남음` 뒤로 이동 · 헤더 `시각|체결가|주문|체결|남음|비고` · 비고는 `체결` / `00 호가 > 00 호가` / 옛 원장 `정정`",
+    check("#6675~#6679·#6776 static — 삼각형 마커 표: `조건` 열 → `비고` 로 이름 변경·`남음` 뒤로 이동 · 헤더 `시각|체결가|주문|체결|남음|비고` · 비고는 `체결` / `매수·매도 00호가 > 매수·매도 00호가` / 옛 원장 `정정`",
           "function chMarkerNoteText(it){" in src
           and '<th>시각</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th><th>비고</th>' in src
           and 'return "체결";' in src and 'return "정정";' in src
-          and 'if (m) return `${m[1]} 호가 > ${m[2]} 호가`;' in src
+          and 'return `${sd} ${m[1]}호가 > ${sd} ${m[2]}호가`;' in src
+          and 'const sdRaw = String((it && (it._side || it.side)) || "").toLowerCase();' in src
+          and 'const isSell = sdRaw ? (sdRaw === "sell") : /매도/.test(raw);' in src
+          and 'const sd = isSell ? "매도" : "매수";' in src
           and "chMarkerCondText" not in src
           and "const note = chMarkerNoteText(it);" in src
           and "const note = chMarkerNoteText(t);" in src
@@ -11401,49 +11448,49 @@ def t27_marker_bubble_cond_6568():
         m = pg.evaluate(MEASURE)
         sp, st, bp, bt, lt = (m.get("sellPoint") or {}, m.get("sellTri") or {}, m.get("buyPoint") or {},
                               m.get("buyTri") or {}, m.get("lastTri") or {})
-        check("#6675~#6679 실화면(1440) 매도 삼각형(▼) 표 — 열 순서 `시각|체결가|주문|체결|남음|비고` · 일반 체결 `체결` · 옛 원장 정정 `정정` · 새 원장 정정 `28,850 호가 > 29,000 호가` · 자동 익절은 전략명+체결 (대시보드·가상··1호가·수동 배지 0 · 말줄임 0)",
+        check("#6675~#6679·#6776 실화면(1440) 매도 삼각형(▼) 표 — 열 순서 `시각|체결가|주문|체결|남음|비고` · 일반 체결 `체결` · 옛 원장 정정 `정정` · 새 원장 정정 `매도 28,850호가 > 매도 29,000호가` · 자동 익절은 전략명+체결 (대시보드·가상··1호가·수동 배지 0 · 말줄임 0)",
               st.get("kind") == "tri" and (st.get("cls") or "").startswith("ch-marker-bubble tri sell")
               and st.get("head") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
               and len(st.get("cells") or []) == 5
               and st["cells"][0] == ["10/07 19:40", "29,000", "6", "6", "완료", "체결"]
               and st["cells"][1] == ["10/07 19:40", "29,000", "16", "16", "완료", "정정"]
-              and st["cells"][2] == ["10/07 19:40", "29,000", "23", "23", "완료", "28,850 호가 > 29,000 호가"]
+              and st["cells"][2] == ["10/07 19:40", "29,000", "23", "23", "완료", "매도 28,850호가 > 매도 29,000호가"]
               and st["cells"][3] == ["10/07 19:40", "29,000", "33", "33", "완료", "정정"]
               and st["cells"][4] == ["10/07 19:40", "29,000", "5", "5", "완료", "익절 +7% 체결"]
               and all(x["clip"] is False and x["fs"] == 11 for x in (st.get("lcells") or []))
-              and (st["lcells"][0]["title"] == "체결" and st["lcells"][2]["title"] == "28,850 호가 > 29,000 호가")
+              and (st["lcells"][0]["title"] == "체결" and st["lcells"][2]["title"] == "매도 28,850호가 > 매도 29,000호가")
               and "대시보드" not in st.get("txt", "") and "가상·" not in st.get("txt", "")
               and "1호가" not in st.get("txt", "") and "수동 매도" not in st.get("txt", "")
               and st.get("inBox") is True and st.get("fs") == 11, str(st)[:600])
-        check("#6675~#6679 실화면(1440) 매수 삼각형(▲) 표 — 일반 `체결` · 옛 원장 정정 `정정` · 새 원장 정정 `28,850 호가 > 28,900 호가` (수동 배지·대시보드·가격×수량 0 · 말줄임 0)",
+        check("#6675~#6679·#6776 실화면(1440) 매수 삼각형(▲) 표 — 일반 `체결` · 옛 원장 정정 `정정` · 새 원장 정정 `매수 28,850호가 > 매수 28,900호가` (수동 배지·대시보드·가격×수량 0 · 말줄임 0)",
               bt.get("kind") == "tri" and (bt.get("cls") or "").startswith("ch-marker-bubble tri buy")
               and bt.get("head") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
               and len(bt.get("cells") or []) == 4
               and bt["cells"][0] == ["09/21 09:13", "28,850", "10", "10", "완료", "체결"]
               and bt["cells"][1] == ["09/21 09:15", "29,000", "10", "10", "완료", "체결"]
               and bt["cells"][2] == ["09/21 09:21", "28,900", "10", "10", "완료", "정정"]
-              and bt["cells"][3] == ["09/21 09:23", "28,900", "10", "10", "완료", "28,850 호가 > 28,900 호가"]
+              and bt["cells"][3] == ["09/21 09:23", "28,900", "10", "10", "완료", "매수 28,850호가 > 매수 28,900호가"]
               and all(x["clip"] is False and x["fs"] == 11 for x in (bt.get("lcells") or []))
               and "대시보드" not in bt.get("txt", "") and "수동 매수" not in bt.get("txt", "")
               and "가상·" not in bt.get("txt", "") and bt.get("inBox") is True, str(bt)[:600])
-        check("#6670 실화면(1440) 휴장일 12/31 08:58 체결 — 마지막 일봉(11/05)에 묶여도 시각 칸은 실제 체결 일시 `12/31 08:58` · `12/31 08:59` (봉 날짜 11/05 아님) · 비고 `정정` / `28,900 호가 > 28,950 호가`",
+        check("#6670·#6776 실화면(1440) 휴장일 12/31 08:58 체결 — 마지막 일봉(11/05)에 묶여도 시각 칸은 실제 체결 일시 `12/31 08:58` · `12/31 08:59` (봉 날짜 11/05 아님) · 비고 `정정` / `매수 28,900호가 > 매수 28,950호가`",
               lt.get("kind") == "tri" and (lt.get("cls") or "").startswith("ch-marker-bubble tri buy")
               and len(lt.get("cells") or []) == 2
               and lt["cells"][0] == ["12/31 08:58", "28,900", "1", "1", "완료", "정정"]
-              and lt["cells"][1] == ["12/31 08:59", "28,950", "2", "2", "완료", "28,900 호가 > 28,950 호가"]
+              and lt["cells"][1] == ["12/31 08:59", "28,950", "2", "2", "완료", "매수 28,900호가 > 매수 28,950호가"]
               and "11/05" not in lt.get("txt", "") and "12/31 08:58" in lt.get("txt", "")
               and lt.get("inBox") is True, str(lt)[:520] + " lastBuy=" + str(m.get("lastBuy"))[:200])
-        check("#6675~#6679 실화면(1440) 매도 점(●) 목록 창 — 핵심만 `수동 매도 · 체결` · `수동 매도 · 정정` · `수동 매도 · 28,850 호가 > 29,000 호가` · `익절 +7% · 체결` (대시보드·가상··1호가 0 · 말줄임 0)",
+        check("#6675~#6679·#6776 실화면(1440) 매도 점(●) 목록 창 — 핵심만 `수동 매도 · 체결` · `수동 매도 · 정정` · `수동 매도 · 매도 28,850호가 > 매도 29,000호가` · `익절 +7% · 체결` (대시보드·가상··1호가 0 · 말줄임 0)",
               sp.get("kind") == "dot" and (sp.get("cls") or "").startswith("ch-marker-bubble point sell")
               and [x["txt"] for x in (sp.get("pts") or [])] == [
-                  "수동 매도 · 체결", "수동 매도 · 정정", "수동 매도 · 28,850 호가 > 29,000 호가", "수동 매도 · 정정", "익절 +7% · 체결"]
+                  "수동 매도 · 체결", "수동 매도 · 정정", "수동 매도 · 매도 28,850호가 > 매도 29,000호가", "수동 매도 · 정정", "익절 +7% · 체결"]
               and all(x["clip"] is False and x["fs"] == 11 for x in (sp.get("pts") or []))
               and "대시보드" not in sp.get("txt", "") and "가상·" not in sp.get("txt", "")
               and "1호가" not in sp.get("txt", "") and sp.get("inBox") is True, str(sp)[:520])
-        check("#6675~#6679 실화면(1440) 매수 점(●) 목록 창 — 핵심만 `수동 매수 · 체결` / `수동 매수 · 정정` / `수동 매수 · 28,850 호가 > 28,900 호가` (대시보드·가상··1호가 0)",
+        check("#6675~#6679·#6776 실화면(1440) 매수 점(●) 목록 창 — 핵심만 `수동 매수 · 체결` / `수동 매수 · 정정` / `수동 매수 · 매수 28,850호가 > 매수 28,900호가` (대시보드·가상··1호가 0)",
               bp.get("kind") == "dot" and (bp.get("cls") or "").startswith("ch-marker-bubble point buy")
               and [x["txt"] for x in (bp.get("pts") or [])] == [
-                  "수동 매수 · 체결", "수동 매수 · 체결", "수동 매수 · 정정", "수동 매수 · 28,850 호가 > 28,900 호가"]
+                  "수동 매수 · 체결", "수동 매수 · 체결", "수동 매수 · 정정", "수동 매수 · 매수 28,850호가 > 매수 28,900호가"]
               and all(x["clip"] is False and x["fs"] == 11 for x in (bp.get("pts") or []))
               and "대시보드" not in bp.get("txt", "") and "가상·" not in bp.get("txt", "")
               and bp.get("inBox") is True, str(bp)[:520])

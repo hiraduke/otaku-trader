@@ -57,6 +57,10 @@
   · #5947·#5948·#5950(대표님 지시): 주문·초안 선 스타일 — ○ [초안] 1px 점선(dashed) · ● 미체결 1px 실선(solid) 고정.
     단일·다중 선택 시에도 굵기 1px·선 종류는 그대로 두고 노란색(#ffd166)으로 색상만 바꾼다(두꺼운 노란 형광 glow·box-shadow 제거).
     선택 라벨 박스도 형광 번짐 없이 배경·테두리 톤만 은은하게 강조한다(호버처럼).
+  · #6750(대표님 지시): 매수·주문선 및 라벨 박스 슬림화 — 선은 border-top 1px 점선/실선 규칙(#5947)을 그대로 두고
+    시각 두께만 scaleY(.5) 헤어라인으로 줄인다(히트 영역 .col-hit 12px 불변). 라벨 박스는 높이 18px·왼쪽 강조 테두리 2px·
+    패딩 0 5px 0 4px·모서리 2px·line-height 16px·상태 점 6px(1px 링)·선택 ✓ 원 13px 로 줄이고 테두리 톤을 살짝 낮춘다.
+    매수·매도·익절·손절 + 초안/미체결 + 단일/선택 상태 모두 같은 규칙을 쓴다.
   · #5953(대표님 지시): 매수 [초안]은 생성 시각(createdAt·createdDate KST)을 기록하고, 당일 장 종료(NXT 20:00 KST) 이후이거나
     날짜가 바뀌면 자동 정리한다 — 같은 날 20:00 이전에는 유지 · 메타 없는 기존 저장분은 확인 시점 날짜를 부여해 오삭제 방지 ·
     localStorage(kisDashOrderLineDrafts)에도 반영되어 새로고침 후 복원되지 않는다.
@@ -126,6 +130,8 @@ _CSS = r"""
 .col-item.sell .col-line{border-top-color:rgba(127,182,255,.88)}
 .col-item.col-pending .col-line{border-top-style:solid}
 .col-item.clamped .col-line{opacity:.55}
+/* #6750(대표님): 선이 두껍게 보임 — 1px border-top(점선/실선) 규칙은 그대로 두고 시각 두께만 0.5px 헤어라인으로 렌더(히트 영역 .col-hit 12px 불변) */
+.col-line{transform:scaleY(.5);transform-origin:0 0}
 /* #4386: 차트 가격 범위 밖 주문선 — 상/하단 가장자리에 고정한 라벨에 방향 화살표(▲ 위 / ▼ 아래)를 붙인다 */
 .col-dir{display:none;font-size:12px;line-height:1;font-weight:700;color:inherit}
 .col-item.clamped .col-dir{display:inline-block}
@@ -133,18 +139,18 @@ _CSS = r"""
 /* #2800: 주문선 라벨은 차트 왼쪽 끝(left)에 붙인다 — 우측 가격축의 캔버스 라벨(◂ 26,300 (진입전략) / (수동))·현재가 배지와
    같은 줄에 나란히 붙어 겹쳐 보이지 않게 위치를 분리. 라벨에는 상태 점(●: 미체결=속 찬 점 · 초안=빈 링)과
    선색을 이은 왼쪽 강조 테두리·반투명 틴트 배경으로 '내 주문선'임을 한눈에 구분한다. */
-.col-tag{position:absolute;left:4px;right:auto;top:-10px;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 7px 0 5px;border-radius:3px;background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%);border:1px solid rgba(212,144,156,.82);border-left-width:3px;color:#e8edf4;font-size:12px;line-height:18px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums;z-index:2}
-.col-item.sell .col-tag{border-color:rgba(127,182,255,.82);background:linear-gradient(90deg,rgba(127,182,255,.20),rgba(13,17,23,.92) 62%)}
-.col-badge{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:#ffd2d8}
-.col-badge::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;box-sizing:border-box;border:1.5px solid #ff9fb0;background:transparent;flex:0 0 auto}
+.col-tag{position:absolute;left:4px;right:auto;top:-9px;height:18px;display:inline-flex;align-items:center;gap:3px;padding:0 5px 0 4px;border-radius:2px;background:linear-gradient(90deg,rgba(212,144,156,.20),rgba(13,17,23,.92) 62%);border:1px solid rgba(212,144,156,.72);border-left-width:2px;color:#e8edf4;font-size:12px;line-height:16px;white-space:nowrap;pointer-events:auto;cursor:ns-resize;touch-action:none;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums;z-index:2}
+.col-item.sell .col-tag{border-color:rgba(127,182,255,.72);background:linear-gradient(90deg,rgba(127,182,255,.20),rgba(13,17,23,.92) 62%)}
+.col-badge{display:inline-flex;align-items:center;gap:3px;font-weight:600;color:#ffd2d8}
+.col-badge::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;box-sizing:border-box;border:1px solid #ff9fb0;background:transparent;flex:0 0 auto}
 .col-item.sell .col-badge::before{border-color:#86bcff}
 .col-item.sell .col-badge{color:#cfe4ff}
 .col-item.col-pending .col-badge{background:rgba(212,144,156,.20);padding:0 4px 0 3px;border-radius:2px}
-.col-item.col-pending .col-badge::before{background:#ff9fb0;box-shadow:0 0 0 2px rgba(212,144,156,.30)}
+.col-item.col-pending .col-badge::before{background:#ff9fb0;box-shadow:0 0 0 1px rgba(212,144,156,.30)}
 .col-item.sell.col-pending .col-badge{background:rgba(127,182,255,.20)}
-.col-item.sell.col-pending .col-badge::before{background:#86bcff;box-shadow:0 0 0 2px rgba(127,182,255,.30)}
+.col-item.sell.col-pending .col-badge::before{background:#86bcff;box-shadow:0 0 0 1px rgba(127,182,255,.30)}
 .col-item.mod .col-line{border-top-color:#e5c07b}
-.col-item.mod .col-tag{border-color:rgba(229,192,123,.85);background:linear-gradient(90deg,rgba(229,192,123,.18),rgba(13,17,23,.92) 62%)}
+.col-item.mod .col-tag{border-color:rgba(229,192,123,.75);background:linear-gradient(90deg,rgba(229,192,123,.18),rgba(13,17,23,.92) 62%)}
 .col-item.open .col-tag{border-color:#dbe5f2;background:rgba(23,31,42,.98)}
 /* #5613·#5614(대표님 지시): 호버 플로팅 컨트롤 바(.col-bar) 제거 — 호버 시 포인터 우측 원형 [×](.col-qx)만 남긴다 */
 /* #5456·#5459~#5462: 라인 호버 시 마우스 포인터 우측 일정 거리(+14px)·라인 중앙에 뜨는 플로팅 [×] 취소 버튼 —
@@ -209,24 +215,24 @@ body.col-oc-armed #chart,body.col-oc-armed #chartBox{cursor:cell!important}
 @media (max-width:680px){.colq-bar{flex-wrap:wrap}}
 /* #3745 익절(초록)·손절(주황) 주문선 — 매수(로즈)·매도(파랑)와 구분되는 색 */
 .col-item.kind-tp .col-line{border-top-color:rgba(99,224,174,.92)}
-.col-item.kind-tp .col-tag{border-color:rgba(99,224,174,.82);background:linear-gradient(90deg,rgba(99,224,174,.20),rgba(13,17,23,.92) 62%)}
+.col-item.kind-tp .col-tag{border-color:rgba(99,224,174,.70);background:linear-gradient(90deg,rgba(99,224,174,.20),rgba(13,17,23,.92) 62%)}
 .col-item.kind-tp .col-badge{color:#b8f5dc}
 .col-item.kind-tp .col-badge::before{border-color:#63e0ae}
 .col-item.kind-sl .col-line{border-top-color:rgba(255,143,107,.92)}
-.col-item.kind-sl .col-tag{border-color:rgba(255,143,107,.82);background:linear-gradient(90deg,rgba(255,143,107,.20),rgba(13,17,23,.92) 62%)}
+.col-item.kind-sl .col-tag{border-color:rgba(255,143,107,.70);background:linear-gradient(90deg,rgba(255,143,107,.20),rgba(13,17,23,.92) 62%)}
 .col-item.kind-sl .col-badge{color:#ffc9b3}
 .col-item.kind-sl .col-badge::before{border-color:#ff8f6b}
 /* ===== #4719: 주문선·계획선 다중 선택 일괄 이동 — 라벨 박스 단순 클릭으로 선택 토글(✓·금색 강조) · 선택된 선을 끌면 같은 가격 폭으로 함께 이동 ===== */
 /* #5947·#5948·#5950: 선택 강조는 1px 굵기·선 종류(점선/실선)를 그대로 두고 노란색 색상만 바꾼다 — 형광 glow(box-shadow) 제거 · 라벨은 은은한 톤 강조 */
 .col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;background:linear-gradient(90deg,rgba(255,209,102,.16),rgba(13,17,23,.95) 66%)}
 .col-item.col-selected .col-line{border-top-color:#ffd166}
-.col-selchk{display:none;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;line-height:15px;flex:0 0 auto}
+.col-selchk{display:none;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;line-height:13px;flex:0 0 auto}
 .col-item.col-selected .col-selchk{display:inline-flex}
 .col-item.col-selected .col-selchk::before{content:"✓"}
 .col-selbar{display:none;position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:9;align-items:center;gap:6px;max-width:calc(100% - 16px);padding:3px 10px;border:1px solid #ffd166;border-radius:4px;background:rgba(15,20,27,.95);color:#ffe6a3;font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .col-selbar.on{display:flex}
 .col-selbar b{color:#fff;font-variant-numeric:tabular-nums}
-.col-selbar .col-selbar-chk{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;flex:0 0 auto}
+.col-selbar .col-selbar-chk{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;flex:0 0 auto}
 /* 익절·손절 라인은 구분이 고정(매도) */
 /* ===== #4153·#4155·#4156: 차트 우클릭 미체결 팝업 (다크 · 원클릭 취소 · 전부 취소) ===== */
 .col-ctx{position:fixed;left:0;top:0;z-index:9999;display:none;flex-direction:column;min-width:230px;max-width:min(330px,calc(100vw - 16px));max-height:calc(100vh - 16px);padding:0;border:1px solid #3b4c60;border-radius:8px;background:#0f141b;box-shadow:0 12px 32px rgba(0,0,0,.62);color:#e6edf5;font-size:12px;overflow:hidden}
@@ -1067,7 +1073,7 @@ const ChartOrderLines = (function(){
      그다음 생성순(order)으로 일관되게 정렬하고, 위→아래로 겹치면 아래로 밀고(차트 아래 끝을 넘칠 때만) 아래→위로
      당긴다. 겹치지 않는 라벨은 기존 자리(yc 기준) 그대로 두고 선 자체의 위치도 그대로 둔다. */
   function layoutTags(spots, panM){
-    const LH = 20, GAP = 2;
+    const LH = 18, GAP = 2;          /* #6750: 슬림 라벨 높이 18px(.col-tag)과 일치 */
     const yMax = ((panM && panM.y != null) ? panM.y + panM.h : 1e9) - 2;
     const gH = (function(){ try { const g = geom(); return (g && g.H) ? Number(g.H) : 0; } catch(e){ return 0; } })();
     const sideRank = s => (s === "sell" ? 0 : 1);          /* 같은 가격이면 매도 위 · 매수 아래 */
