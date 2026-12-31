@@ -10847,6 +10847,17 @@ def t_sf_modal_6602_ui():
     errors = []
     pw = browser = pg = None
     try:
+        # 검색 조건이 하나도 없을 수도 있으므로(앞선 테스트가 관심종목 문서를 덮어쓴 경우) 검증용 조건을 API로 준비한다
+        _st0, _j0, _ = jreq("/api/stock_finder")
+        _ct = next((c for c in (_j0.get("conditions") or []) if c.get("name") == "6602검증"), None)
+        if not _ct:
+            _row = {"id": "A", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
+                "left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+                "op": "gt",
+                "right": {"kind": "item", "item": "prev_close", "tf": "1d", "offset": 1, "pct": 10, "params": {}}}}}
+            _stj, _jj, _ = jreq("/api/stock_finder/conditions", {"action": "save", "id": "", "name": "6602검증", "rows": [_row], "expr": ""})
+            _ct = _jj.get("condition") if isinstance(_jj, dict) else None
+        CID = (_ct or {}).get("id") or ""
         pw = sync_playwright().start()
         browser = pw.chromium.launch(args=["--no-sandbox"])
         pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
@@ -10854,7 +10865,7 @@ def t_sf_modal_6602_ui():
         pg.goto(BASE + "/", wait_until="domcontentloaded")
         time.sleep(2.4)
         pg.evaluate("sfOpen()"); time.sleep(1.5)
-        pg.evaluate("SF.selId = ((SF.data.conditions[0] || {}).id) || ''; sfPaintConditions(); sfOpenEditor('edit')")
+        pg.evaluate("(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }", CID)
         time.sleep(1.0)
         try:
             pg.wait_for_function("document.getElementById('ceChartStats') && document.getElementById('ceChartStats').textContent.length > 0", timeout=12000)
