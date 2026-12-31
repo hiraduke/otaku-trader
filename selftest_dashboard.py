@@ -54,6 +54,7 @@ _DASH_BOOT_6485 = (
     "import sys; sys.path.insert(0, %r); import datetime as _d; import web_dashboard as _w; "
     "_o = _w._dry_match_session_open; "
     "_w._dry_match_session_open = (lambda now=None: _o(now if now is not None else _d.datetime(2026, 12, 29, 10, 0))); "
+    "_w._dry_match_session_now = (lambda: _d.datetime(2026, 12, 29, 10, 0)); "
     "sys.exit(_w.main(sys.argv[1:]))" % HERE
 )
 

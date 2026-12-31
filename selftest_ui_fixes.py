@@ -46,6 +46,7 @@ def _dry_session_pinned_open(now=None):
 
 
 wd._dry_match_session_open = _dry_session_pinned_open
+wd._dry_match_session_now = lambda: _DRY_SESSION_PIN_DT   # #6610 거절 문구도 고정 시각 기준
 
 WORK = os.path.join(HERE, "_selftest_ui_fixes")
 results = []

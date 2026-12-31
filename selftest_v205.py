@@ -31,6 +31,7 @@ def _dry_session_pinned_open(now=None):
 
 
 _wd6485._dry_match_session_open = _dry_session_pinned_open
+_wd6485._dry_match_session_now = lambda: _DRY_SESSION_PIN_DT   # #6610 거절 문구도 고정 시각 기준
 
 results = []
 

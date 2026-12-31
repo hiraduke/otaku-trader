@@ -4625,7 +4625,34 @@ def _dry_fill_message(side_lbl, disp, filled, rem, vwap, level_desc):
 #     평단·잔고는 음수가 되지 않게 보유 0주에서 CLOSED 처리, 실현손익은 원 단위로만 계산한다.
 DRY_PENDING_PREFIX = "DRY-"
 _DRY_QUEUE_LOCK = threading.RLock()
-DRY_MATCH_OPEN_HM = (800, 2000)     # 가상 연습 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 · 미체결 자동 체결 + 수동 주문 접수·즉시 체결 #6485)
+DRY_MATCH_OPEN_HM = (800, 2000)     # 가상 연습 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지 · 미체결 자동 체결 + 수동 주문 접수·즉시 체결 #6485 · KRX 휴장일 제외 #6610)
+# #6610: KRX 휴장일(2026~2027) — holidays.json(data_collector.load_market_holidays)을 재사용하고,
+#   파일이 없거나 깨져도 아래 내장 목록으로 휴장일 차단을 유지한다.
+#   출처: 한국거래소 휴장일 안내(2026년 17일 · 2027년 16일 — 우주항공청 2027년 월력요항·거래소 업무규정 제5조, 2026-12-23 토스증권 공지 확인).
+KRX_HOLIDAYS_FALLBACK = frozenset({
+    # 2026년 (17일)
+    "2026-01-01", "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-02",
+    "2026-05-01", "2026-05-05", "2026-05-25", "2026-06-03", "2026-07-17",
+    "2026-08-17", "2026-09-24", "2026-09-25", "2026-10-05", "2026-10-09",
+    "2026-12-25", "2026-12-31",
+    # 2027년 (16일)
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-01", "2027-05-03",
+    "2027-05-05", "2027-05-13", "2027-07-19", "2027-08-16", "2027-09-14",
+    "2027-09-15", "2027-09-16", "2027-10-04", "2027-10-11", "2027-12-27",
+    "2027-12-31",
+})
+
+
+def _krx_holiday_set():
+    """#6610 KRX 휴장일(YYYY-MM-DD) 집합 — holidays.json 우선, 없거나 비면 내장 2026~2027 목록."""
+    try:
+        hs = set(data_collector.load_market_holidays() or set()) if data_collector is not None else set()
+    except Exception:
+        hs = set()
+    return hs or set(KRX_HOLIDAYS_FALLBACK)
+
+
+KRX_HOLIDAYS = _krx_holiday_set()
 
 
 def _dry_next_odno(db_file):
@@ -4771,18 +4798,37 @@ def _dry_warn_fields(warnings):
     return {"warning": txt, "warn": txt, "warnings": lst}
 
 
+def _dry_match_session_now():
+    """#6610 가상 연습 세션 판정 기준 시각 — 테스트에서는 이 함수만 고정 시각으로 감싼다."""
+    return datetime.now()
+
+
+def _is_krx_holiday(now=None):
+    """#6610 KRX 휴장일(평일 휴장일) 여부 — KRX_HOLIDAYS(holidays.json · 2026~2027)."""
+    now = now if now is not None else _dry_match_session_now()
+    if now.weekday() >= 5:
+        return False
+    return now.strftime("%Y-%m-%d") in KRX_HOLIDAYS
+
+
 def _dry_match_session_open(now=None):
     """가상 연습 체결 허용 시간대 — 평일 08:00~20:00 (KRX 프리·정규 + NXT 애프터마켓까지).
-    가상 미체결 자동 체결과 수동 주문 접수·즉시 체결(_dry)에 함께 적용한다 (#6485)."""
-    now = now or datetime.now()
+    주말과 KRX 휴장일(#6610 — 12/31 연말 휴장·신정·설·추석·국경일·대체공휴일 등)에는 열지 않는다.
+    가상 미체결 자동 체결과 수동 주문 접수·즉시 체결(_dry)에 함께 적용한다 (#6485·#6610)."""
+    now = now if now is not None else _dry_match_session_now()
     if now.weekday() >= 5:
+        return False
+    if now.strftime("%Y-%m-%d") in KRX_HOLIDAYS:
         return False
     hm = now.hour * 100 + now.minute
     return DRY_MATCH_OPEN_HM[0] <= hm <= DRY_MATCH_OPEN_HM[1]
 
 
-def _dry_match_session_closed_msg():
-    """#6485 장 운영 시간 외 가상 연습 수동 주문 거절 문구 — 실제 모의·실전처럼 장 중에만 접수·체결한다."""
+def _dry_match_session_closed_msg(now=None):
+    """#6485·#6610 가상 연습 수동 주문 거절 문구 — 장 운영 시간 외 / KRX 휴장일을 구분한다."""
+    now = now if now is not None else _dry_match_session_now()
+    if _is_krx_holiday(now):
+        return "오늘은 KRX 휴장일입니다 (가상 연습 주문·체결 불가)."
     return "가상 연습 주문 시간 외입니다 (평일 08:00~20:00만 체결·접수 가능)."
 
 
@@ -5066,7 +5112,7 @@ class ManualTrader:
              settings, db_file, pos):
         if _kb is None:
             raise MarketUnavailable("매매 실행 엔진을 찾지 못해 원장에 기록할 수 없습니다.")
-        # #6485: 가상 연습 수동 주문(즉시 체결·미체결 대기 접수 모두)은 장 운영 시간(평일 08:00~20:00)에만 허용한다.
+        # #6485·#6610: 가상 연습 수동 주문(즉시 체결·미체결 대기 접수 모두)은 장 운영 시간(평일 08:00~20:00)이면서 KRX 휴장일이 아닐 때만 허용한다.
         #   장 외에는 원장(orders·pending·fills)에 한 줄도 쓰기 전에 거절한다 — 자동 미체결 매칭(_dry_match_session_open)
         #   과 같은 기준이며, 이미 접수된 장 외 미체결 주문은 그대로 둔다.
         if not _dry_match_session_open():
@@ -5466,7 +5512,7 @@ def match_dry_open_orders(cfg, code=None, book=None, book_src="", now=None, last
     """#3965 가상(DRY) 미체결 대기 주문 자동 체결 트리거.
 
     호가·시세가 도달한 대기 주문을 호가 순회 VWAP(_walk_orderbook)으로 체결한다.
-    · 장외(평일 08:00~20:00 밖)에는 체결하지 않고 대기 유지 — KRX 프리·정규 + NXT 애프터마켓(15:40~20:00)까지 가상 연습 자동 체결 허용.
+    · 장외(평일 08:00~20:00 밖)와 KRX 휴장일(#6610)에는 체결하지 않고 대기 유지 — KRX 프리·정규 + NXT 애프터마켓(15:40~20:00)까지 가상 연습 자동 체결 허용.
     · 호가·시세가 없으면 대기 유지. #4121: 매수 예수금 부족은 경고 문구([경고] …)를 붙여 체결한다.
     · #4251·#4261: 매도 대기 주문은 현재 보유 수량을 넘길 수 없다 — 보유가 줄었으면 남은 보유까지만 체결한다.
     · book 을 주면(실시간 호가 콜백) 그 호가로, 없으면 #5850: 스레드 안전 호가 캐시의 신선한 최신 호가로만 검사한다.
