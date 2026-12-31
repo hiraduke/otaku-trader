@@ -7581,7 +7581,9 @@ def build_chart(cfg, code, mode, days=300, tf="D"):
             _px = _float(f.get("price")); _qty = _int(f.get("qty"))
             _strat = _strat_of_reason(f.get("reason"))
             _pnl_raw = f.get("pnl")
-            item = {"date": d, "price": _px, "qty": _qty,
+            # #6670: 마커는 봉 날짜(`date`)에 묶이지만, 정보창 시각의 날짜는 실제 체결 거래일(`fill_date`)·`ts`를 쓴다
+            #   (휴장일·장전 체결처럼 그날 일봉이 없어 직전 봉에 묶인 경우에도 실제 체결 날짜를 보여 준다)
+            item = {"date": d, "fill_date": d, "price": _px, "qty": _qty,
                     "reason": f.get("reason") or "", "ts": f.get("ts") or "",
                     "odno": _od, "mode": m,
                     "pnl": (round(_float(_pnl_raw), 2) if _pnl_raw is not None else None),
@@ -8079,9 +8081,14 @@ def _modify_dry_pending(cfg, code, odno, o, body):
         try:
             if walk["levels"]:
                 # 정정가가 즉시 체결 가능 — 지금 호가로 VWAP 체결하고 큐에서 정리한다
+                # #6665~#6679: 정정 체결 사유에 정정 전·후 호가를 남긴다 — 마커 정보창 `비고`가 `00 호가 > 00 호가`로 표시
+                #   (기존 원장의 `미체결 정정 체결 …` 행은 정정 전 호가가 없어 화면에서 `정정`으로만 표시한다)
+                _mod_kind = "정정 체결"
+                if old_price > 0 and old_price != new_price:
+                    _mod_kind = f"정정 체결 {old_price:,}호가 > {new_price:,}호가"
                 res = _dry_exec_fill(store, _kb.Journal(data_dir, "DRY"), settings, db_file,
                                      code, name, side, qty, walk, odno=odno,
-                                     fill_kind="미체결 정정 체결", warnings=warns)
+                                     fill_kind=_mod_kind, warnings=warns)
             filled_now = _int((res or {}).get("filled"), 0)
             rem_after = qty - filled_now
             total_qty = filled_before + qty
@@ -12659,7 +12666,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-marker-bubble table{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
 .ch-marker-bubble th{color:#7f8da8;font-weight:400;font-size:10.5px;padding:1px 3px;border-bottom:1px solid #222c38;white-space:nowrap;text-align:center}
 .ch-marker-bubble td{padding:1px 3px;border-bottom:1px solid #171f28;white-space:nowrap;text-align:center}
-.ch-marker-bubble td.l{text-align:left;max-width:360px;overflow:hidden;text-overflow:ellipsis}
+.ch-marker-bubble td.l{text-align:left;max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .ch-marker-bubble td.rem-part{color:#e0b050}
 .ch-marker-bubble td.rem-done{color:#6cd3a3}
 .ch-marker-bubble .cb-strat{display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;font-size:10.5px;border:1px solid var(--line2);color:#b9c6d6}
@@ -22023,38 +22030,41 @@ function chMarkerTsFull(ts){
   if (dg.length === 4) return dg.slice(0, 2) + ":" + dg.slice(2, 4);
   return t;
 }
-/* #6296~#6313: 삼각형 호버 표의 시각 칸 — 봉 날짜(MM/DD) + 체결 시각(HH:MM) 예: 12/30 09:50 */
+/* #6296~#6313 → #6670: 삼각형 호버 표의 시각 칸 — 실제 체결 일시(`ts`)의 날짜(MM/DD) + 체결 시각(HH:MM) 예: 12/31 08:58
+   · #6670: 일봉 캔들 날짜(`date`)는 마커를 봉에 묶는 값이라 휴장일·장전 체결(일봉 없음 → 직전 봉에 묶임)에 직전 봉 날짜가 찍혔다 —
+     표시 날짜는 체결 `ts` 의 날짜를 먼저 쓰고, 없을 때만 `fill_date`(체결 거래일) → 봉 `date` 순으로 폴백한다. */
 function chMarkerTsShort(it){
-  const tm = chMarkerTsFull((it && it.ts) || "");
-  const d = String((it && it.date) || "");
-  const mmdd = d.length >= 8 ? (d.slice(4, 6) + "/" + d.slice(6, 8)) : "";
+  const tsRaw = String((it && it.ts) || "").trim();
+  const tm = chMarkerTsFull(tsRaw);
+  let mmdd = "";
+  const dm = tsRaw.match(/^(\d{4})[-/. ]?(\d{2})[-/. ]?(\d{2})/);
+  if (dm && dm[1] !== "0000") mmdd = dm[2] + "/" + dm[3];
+  if (!mmdd){
+    const d = String((it && (it.fill_date || it.date)) || "");
+    mmdd = d.length >= 8 ? (d.slice(4, 6) + "/" + d.slice(6, 8)) : "";
+  }
   const hm = tm.slice(0, 5);
   return (mmdd ? mmdd + " " : "") + hm;
 }
-/* #6568·#6569: 체결 사유(reason) → 마커 정보창 `조건` 글자.
-   · 배지에 이미 전략명(`수동 매도` 등)이 있으므로 사유 앞머리의 같은 이름과 감싼 괄호는 뺀다 — `[수동 매도] 수동 매도(…)` 중복 제거.
-   · 가상 연습(dry) 원장에 옛 표기로 남은 `모의·대시보드`는 화면 모드 이름 `가상·대시보드`로 정규화한다(모의 매매(live)·실전 원장은 그대로).
-   · 진입(·전략매수[·전략매도[ 같은 옛 임시 사유는 조건으로 쓰지 않는다(기존 규칙 유지). */
-function chMarkerCondText(it, sname){
-  let raw = String((it && it.reason) || "").trim();
-  if (!raw || /^(진입\(|전략(매수|매도)\[)/.test(raw)) return "";
-  const md = String((it && it._mode) || "").toLowerCase();
-  if (md !== "live" && md !== "real") raw = raw.replace(/\(\s*모의\s*·\s*대시보드/, "(가상·대시보드");
-  const nm = String(sname || "").trim();
-  if (nm && raw.startsWith(nm)){
-    const rest = raw.slice(nm.length).trim();
-    if (!rest) return "";
-    if (rest.startsWith("(") && rest.endsWith(")")) raw = rest.slice(1, -1).trim();
+/* #6665~#6679: 체결 사유(reason) → 마커 정보창 `비고` 글자.
+   · 일반 체결(호가체결·미체결 체결·전략 체결 등)은 `체결`만 — `가상·대시보드·`, `1호가 29,000×16`, `[수동 매수/매도]` 배지 같은 중복·노이즈는 걷어낸다.
+   · 정정 체결은 정정 전·후 호가만 `28,850 호가 > 28,900 호가` — 정정 전 호가가 원장에 없는 옛 행(`미체결 정정 체결 …`)은 `정정`만 적는다. */
+function chMarkerNoteText(it){
+  const raw = String((it && it.reason) || "").trim();
+  if (/정정\s*체결/.test(raw)){
+    const m = raw.match(/([\d,]+)\s*호가\s*>\s*([\d,]+)\s*호가/);
+    if (m) return `${m[1]} 호가 > ${m[2]} 호가`;
+    return "정정";
   }
-  return (raw && raw !== nm) ? raw : "";
+  return "체결";
 }
-/* #6296~#6313: 체결 포인트(●) 호버 창 — 한 건 블록 (시각 · 전략/조건 · 체결가 · 매도 시 수익률/실현손익 · 상태) */
+/* #6296~#6313: 체결 포인트(●) 호버 창 — 한 건 블록 (시각 · 전략/비고 · 체결가 · 매도 시 수익률/실현손익 · 상태) */
 function chMarkerPointRowHtml(t){
   const isSell = t._side === "sell";
   const tm = chMarkerTsFull(t.ts);
   const sname = strategyNameFor(t, t._side, t.strategy || "swing");
-  const cond = chMarkerCondText(t, sname);
-  const label = cond ? (sname + " · " + cond) : sname;
+  const note = chMarkerNoteText(t);
+  const label = note ? (sname + " · " + note) : sname;
   const pxTxt = px(Math.round(Number(t.price || 0))) + "원";
   const oqN = (t.order_qty != null && isFinite(Number(t.order_qty))) ? Number(t.order_qty) : null;
   const fqN = (t.filled_qty != null && isFinite(Number(t.filled_qty))) ? Number(t.filled_qty) : null;
@@ -22197,12 +22207,17 @@ function paintMarkerBubble(h){
   const isTri = h.kind === "tri";
   let html;
   if (isTri){
-    /* 삼각형(▲/▼) 호버 창 — 제목 매수(빨강)/매도(파랑) + 표: 시각 | 조건 | 체결가 | 주문 | 체결 | 남음 (없는 필드는 —, 전량 체결은 완료) */
+    /* 삼각형(▲/▼) 호버 창 — 제목 매수(빨강)/매도(파랑) + 표: 시각 | 체결가 | 주문 | 체결 | 남음 | 비고 (없는 필드는 —, 전량 체결은 완료)
+       #6675~#6679: `조건` → `비고` 로 이름을 바꾸고 `남음` 뒤로 옮긴다. 비고는 일반 체결 `체결`, 정정 체결 `00 호가 > 00 호가`만 —
+       수동 체결의 `수동 매수/매도` 배지·가격·수량 중복은 걸러 낸다(자동 전략 체결은 전략명 배지를 남긴다). */
     const body = rows.map(it => {
       const tm = chMarkerTsShort(it);
       const sname = strategyNameFor(it, isBuy ? "buy" : "sell", it.strategy === "scalp" ? "scalp" : "swing");
-      const cond = chMarkerCondText(it, sname);
-      const condTxt = cond ? (sname + " " + cond) : sname;
+      const note = chMarkerNoteText(it);
+      const isManual = /수동|외부/.test(String(it.reason || ""));
+      const noteHtml = isManual ? esc(note)
+        : `<span class="cb-strat" title="전략">${esc(sname)}</span>${note ? ` ${esc(note)}` : ""}`;
+      const noteTxt = isManual ? note : (sname + (note ? " " + note : ""));
       const hasOq = (it.order_qty != null && it.order_qty !== "" && isFinite(Number(it.order_qty)));
       const hasFq = (it.filled_qty != null && it.filled_qty !== "" && isFinite(Number(it.filled_qty)));
       const oq = hasOq ? Number(it.order_qty) : null;
@@ -22216,15 +22231,15 @@ function paintMarkerBubble(h){
       const pxTxt = it.price != null && it.price !== "" && isFinite(Number(it.price)) ? px(Math.round(Number(it.price))) : "—";
       return `<tr>` +
         `<td>${esc(tm || "—")}</td>` +
-        `<td class="l" title="${esc(condTxt)}"><span class="cb-strat" title="전략">${esc(sname)}</span>${cond ? ` ${esc(cond)}` : ""}</td>` +
         `<td>${esc(pxTxt)}</td>` +
         `<td>${esc(oqTxt)}</td>` +
         `<td>${esc(fqTxt)}</td>` +
         `${remHtml}` +
+        `<td class="l" title="${esc(noteTxt)}">${noteHtml}</td>` +
         `</tr>`;
     }).join("");
     html = `<div class="cb-title"><b>${isBuy ? "매수" : "매도"}</b></div>` +
-      `<table><thead><tr><th>시각</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th></tr></thead><tbody>${body}</tbody></table>`;
+      `<table><thead><tr><th>시각</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th><th>비고</th></tr></thead><tbody>${body}</tbody></table>`;
   } else {
     html = chMarkerPointHtml(h);
   }
