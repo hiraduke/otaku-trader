@@ -151,6 +151,9 @@ MAX_DAILY_BARS = 2500            # 일봉 저장 상한 (약 10년치 · 네이�
 #     (#7476 확인 2: 한투 api.minute() 는 최대 400봉이라 실제로는 관심종목마다 매번 1회가 불린다. 한투가 상한 이상을 주면 부르지 않는다).
 #   · 이 상한은 '한 번에 받은 묶음'의 자르기 한도일 뿐, DB 의 옛 분봉은 삭제 경로가 없어 계속 누적 보존된다.
 MAX_MINUTE_BARS = 5000           # 1분봉 저장 상한 (한 번에 받은 묶음 기준 · 네이버 1회 응답은 현재 약 6거래일 2,286봉이라 전체 보존)
+# #7173: 네이버 fchart 분봉 요청 count 상한 — 2026-12-31 실측 3000 OK(2,286봉) · 3001/4000/5000 은 403(빈 응답).
+#   응답 봉수는 count 와 무관하게 최근 약 6거래일(2,286봉)이라 3000 으로 잘라도 잃는 봉이 없다.
+NAVER_MINUTE_COUNT_MAX = 3000
 
 LIVE_DB_LOCK = threading.RLock()
 
@@ -1658,6 +1661,8 @@ def naver_fchart(symbol, timeframe="day", count=300, timeout=6.0, include_after=
     day: date|o|h|l|c|v / minute: YYYYMMDDHHMM|null|null|null|c|누적거래량
     include_after=True 면 애프터마켓(15:40~20:00) 분봉도 함께 돌려준다(NXT 전진 수집용).
     """
+    if timeframe != "day":
+        count = max(1, min(int(count), NAVER_MINUTE_COUNT_MAX))    # #7173: count>3000 은 네이버 403
     url = f"https://fchart.stock.naver.com/sise.nhn?symbol={urllib.parse.quote(str(symbol))}" \
           f"&timeframe={timeframe}&count={int(count)}&requestType=0"
     txt = http_get(url, timeout=timeout, encoding="euc-kr")
@@ -1772,19 +1777,20 @@ def _kis_daily_full(api, code, want=MAX_DAILY_BARS, pages=None):
 
 
 def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="watchlist",
-                 progress=None, include_minute=True, trigger="manual"):
+                 progress=None, include_minute=True, trigger="manual", minute_all=False):
     """한 번 수집한다.
 
     symbols: [{"code","name","market"}...] (관심종목)
     api_getter: 호출 시 한투 KisApi 유사 객체를 돌려주는 함수 (없거나 실패해도 공개 시세로 계속)
     use_public: 네이버 공개 시세 사용 여부 (모의/테스트에서는 False → 한투 모의 API/캐시 폴백)
+    minute_all: #7173 scope=all 일 때 관심종목 외 시총 상위 300종목 분봉까지 받는 명시적 옵션(기본 False = 관심종목만)
     """
     started = time.time()
     now = datetime.now()
     db = cache_db_path(data_dir)
     ensure_schema(db)
     symbols = [s for s in (symbols or []) if isinstance(s, dict) and s.get("code")]
-    res = {"ok": True, "scope": scope, "trigger": "manual",
+    res = {"ok": True, "scope": scope, "trigger": "manual", "minute_all": False, "minute_symbols": 0,
            "started_at": now.strftime("%Y-%m-%d %H:%M:%S"),
            "symbols_total": len(symbols), "symbols_ok": 0, "failed": [],
            "daily_rows": 0, "daily_new": 0, "minute_1m_rows": 0, "minute_5m_rows": 0, "minute_new": 0,
@@ -1824,9 +1830,14 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
                 record_download_summary(data_dir, "universe", source="네이버", tf="전 종목", status="fail",
                                         rows=0, duration_ms=0,
                                         reason=f"전 종목 목록 조회 실패: {res['universe_error']}", trigger=trigger)
-        include_minute = True    # 관심종목만 아래에서 분봉 수집
+        include_minute = True    # 분봉은 아래에서 관심종목만(또는 minute_all 일 때 targets 전체)
 
     watch_codes = {str(s["code"]).upper() for s in symbols}
+    # #7173: 분봉 대상 — 기본은 관심종목만, `전체 종목 분봉 포함` 옵션(minute_all)을 켜고 scope=all 일 때만 targets(관심종목+시총 상위 300) 전체
+    minute_all = bool(minute_all) and scope == "all"
+    minute_codes = ({str(s["code"]).upper() for s in targets} if minute_all else watch_codes)
+    res["minute_all"] = minute_all
+    res["minute_symbols"] = len(minute_codes) if include_minute else 0
 
     def fetch_one(sym):
         _t0 = time.time()
@@ -1862,10 +1873,11 @@ def collect_once(data_dir, symbols, api_getter=None, use_public=True, scope="wat
             item["daily_source"] = dsrc
             item["daily_n"] = n
             item["daily_new"] = new
-        # ---- 분봉 (관심종목만)
-        if include_minute and code in watch_codes:
+        # ---- 분봉 (관심종목 · minute_all 이면 시총 상위 300종목까지)
+        if include_minute and code in minute_codes:
             mins, msrc = None, ""
-            api = get_api()
+            # #7173: 관심종목 외 종목은 한투 분봉 호출 없이 네이버 공개 분봉만 쓴다(한투 유량·공유 스로틀 보호)
+            api = get_api() if code in watch_codes else None
             if api is not None:
                 try:
                     rows = api.minute(code)
@@ -2599,7 +2611,8 @@ class CollectorService:
         }
 
     # ---- 실행
-    def start(self, trigger="manual", scope=None, wait_timeout=15.0, sched_date=None, sched_hhmm=None):
+    def start(self, trigger="manual", scope=None, wait_timeout=15.0, sched_date=None, sched_hhmm=None,
+              minute_all=False):
         with self._lock:
             if self.running():
                 t = self._thread
@@ -2614,14 +2627,14 @@ class CollectorService:
                 st["running"] = True
                 self._write_state(st)
                 self._set_progress(0, 0, "", phase="종목 목록 준비 중", running=True)
-                t = threading.Thread(target=self._run, args=(trigger, sc, started_at, sched_date, sched_hhmm), daemon=True)
+                t = threading.Thread(target=self._run, args=(trigger, sc, started_at, sched_date, sched_hhmm, bool(minute_all)), daemon=True)
                 self._thread = t
                 t.start()
         if wait_timeout and wait_timeout > 0:
             t.join(wait_timeout)
         return self.status()
 
-    def _run(self, trigger, scope, started_at, sched_date=None, sched_hhmm=None):
+    def _run(self, trigger, scope, started_at, sched_date=None, sched_hhmm=None, minute_all=False):
         try:
             try:
                 symbols = list(self.symbols_getter() or [])
@@ -2630,6 +2643,7 @@ class CollectorService:
             self._set_progress(0, len(symbols), "", phase="수집 중", running=True)
             res = collect_once(self.data_dir, symbols, api_getter=self.api_getter,
                                use_public=self.use_public, scope=scope, trigger=trigger,
+                               minute_all=minute_all,
                                progress=lambda done, total, code: self._set_progress(
                                    done, total, code, phase="수집 중", running=True))
             res["trigger"] = trigger
@@ -2639,7 +2653,7 @@ class CollectorService:
                    "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                    "message": f"수집 오류: {type(e).__name__}: {e}", "symbols_total": 0, "symbols_ok": 0,
                    "failed": [], "daily_rows": 0, "minute_1m_rows": 0, "minute_5m_rows": 0,
-                   "scope": scope, "cache": cache_stats(self.data_dir)}
+                   "scope": scope, "minute_all": bool(minute_all), "cache": cache_stats(self.data_dir)}
         prog = self.progress()
         self._set_progress(prog.get("total_count") or prog.get("done_count"),
                            prog.get("total_count"), prog.get("current_symbol") or "",

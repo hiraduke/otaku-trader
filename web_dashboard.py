@@ -10119,7 +10119,9 @@ def run_collect_data(cfg, body):
     scope = str(body.get("scope") or "").strip().lower() or None
     if scope and scope not in ("watchlist", "all"):
         raise ValueError("scope 는 watchlist 또는 all 이어야 합니다.")
-    st = svc.start(trigger="manual", scope=scope, wait_timeout=15.0)
+    # #7173: 전 종목 분봉 포함은 명시적 옵션(기본 꺼짐) · scope=all 일 때만 적용
+    minute_all = bool(body.get("minute_all")) and (scope == "all")
+    st = svc.start(trigger="manual", scope=scope, wait_timeout=15.0, minute_all=minute_all)
     last = st.get("last") or {}
     if st.get("running"):
         return {"ok": True, "started": True, "running": True,
@@ -11348,6 +11350,7 @@ tr.blocked td{color:#c8b0b8}
 .collect-box{background:#10141a;border:1px solid var(--line);border-radius:4px;padding:5px 7px}
 .collect-box .grp{font-size:10px;font-weight:500;color:#9fb4cc;margin-bottom:4px}
 .collect-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:3px 0}
+.collect-row[hidden]{display:none}
 .collect-row label{font-size:10.5px;color:var(--muted)}
 .collect-row select,.collect-row input[type=time]{padding:1px 4px;font-size:11px;height:23px}
 .collect-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
@@ -14338,6 +14341,10 @@ __FOUR_SLOT_UI_BODY__
             <input type="hidden" id="collectScope" value="watchlist">
             <button class="btn primary xs" id="btnCollectNow" title="지금 즉시 시세·분봉을 수집합니다">지금 즉시 수집</button>
             <span class="msg rule-msg" id="collectMsg"></span>
+          </div>
+          <div class="collect-row" id="collectMinuteAllRow" hidden>
+            <label class="chk" title="전 종목 수집에 관심종목 외 시총 상위 300종목의 분봉까지 포함합니다(네이버 공개 시세 · 약 3~5분)"><input type="checkbox" id="collectMinuteAll">전체 종목 분봉 포함</label>
+            <span class="sub">시총 상위 300종목 · 약 3~5분</span>
           </div>
           <div class="collect-prog" id="collectProg" hidden>
             <div class="cp-top"><span><b id="collectProgTxt">0 / 0종목 · 0%</b></span><span id="collectProgCur"></span></div>
@@ -26168,8 +26175,15 @@ function paintCollectScheduleForm(){
   en.checked = !!sc.enabled; tm.value = sc.time;
   if (sp) sp.value = sc.scope;
   if (pr) pr.value = ["15:45", "20:10", "08:30"].includes(sc.time) ? sc.time : "custom";
+  paintCollectMinuteAllRow();
   bindSegSelects();                                   // 펼침 버튼(.seg) 표시도 값에 맞춰 동기화
   paintChkState("collectEnabled", "collectEnabledState", !!sc.enabled);   // #3868: 중립 라벨 + 실제 상태 배지
+}
+/* #7173: '전체 종목 분봉 포함' 줄은 수집 범위가 전 종목일 때만 보인다(기본 꺼짐) */
+function paintCollectMinuteAllRow(){
+  const row = $("collectMinuteAllRow"), sp = $("collectScope");
+  if (!row || !sp) return;
+  row.hidden = (sp.value !== "all");
 }
 function paintCollectStatus(r){
   const host = $("collectStats"); if (!host) return;
@@ -26224,7 +26238,7 @@ async function saveCollectSchedule(msg){
     saveCollectSchedule("수집 시각 저장 — " + t);
   };
   if ($("collectEnabled")) $("collectEnabled").onchange = () => { paintChkState("collectEnabled", "collectEnabledState"); saveCollectSchedule($("collectEnabled").checked ? "자동 수집 켜짐 저장" : "자동 수집 꺼짐 저장"); };
-  if ($("collectScope")) $("collectScope").onchange = () => saveCollectSchedule("수집 범위 저장");
+  if ($("collectScope")) $("collectScope").onchange = () => { paintCollectMinuteAllRow(); saveCollectSchedule("수집 범위 저장"); };
   if ($("btnCollectNow")) $("btnCollectNow").onclick = async () => {
     const btn = $("btnCollectNow"); if (COLLECT.busyRun) return;
     COLLECT.busyRun = true; COLLECT.postDone = false; COLLECT.everRunning = false;
@@ -26233,7 +26247,9 @@ async function saveCollectSchedule(msg){
     paintCollectProgress({done_count: 0, total_count: 0, percent: 0, phase: "시작 중"}, true);
     startCollectPolling();                          // 0.8초 간격 실시간 진행률
     try{
-      const body = {scope: ($("collectScope") || {}).value || "watchlist"};
+      const scope = ($("collectScope") || {}).value || "watchlist";
+      const body = {scope};
+      if (scope === "all" && $("collectMinuteAll") && $("collectMinuteAll").checked) body.minute_all = true;   // #7173 명시적 옵션(기본 꺼짐)
       const r = await api("/api/collect_data", {method:"POST", body: JSON.stringify(body)});
       COLLECT.postDone = true;
       if (r && r.running){
