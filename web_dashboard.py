@@ -10906,6 +10906,9 @@ input::placeholder{color:#4f596a}
 .ob-row.ob-cur .ob-bars{background:rgba(216,222,233,.14)}
 .ob-row.ob-cur .ob-bars i{opacity:.8}
 .ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}
+/* #6714: 현재호가 행에 호버해도 테두리(0.5px inset box-shadow)는 그리지 않는다 — 칸 색상(배경 #1b2a3d·선택 #233043)은 유지, 가운데 매수·매도 분리선(#obBids::before)과 겹침 방지 */
+.ob-row.ob-cur:hover{box-shadow:none}
+.ob-row.sel.ob-cur:hover{box-shadow:inset 2px 0 0 var(--accent)}
 .ob-row .ob-lv{color:#4f596a;font-size:9px;text-align:center}
 .ob-row .ob-px{text-align:right;font-weight:500;white-space:nowrap;padding-right:1px}
 .ob-row .ob-pct{text-align:right;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;padding-right:1px}

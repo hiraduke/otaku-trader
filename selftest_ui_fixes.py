@@ -1072,6 +1072,13 @@ def t4_orderbook_cur_price():
           and "outline:1px solid #d8dee9" not in src
           and ".ob-row.ob-cur{" in src and "border:1px solid" not in src.split(".ob-row.ob-cur{", 1)[1].split("}", 1)[0],
           "")
+    check("#6714 호버 테두리 제거 CSS — 현재호가 행 호버 시 inset box-shadow 테두리 없음(칸 색상 유지) · 선택+현재호가 행은 좌측 2px 강조만 · 중앙 매수·매도 분리선(#obBids::before) 유지",
+          ".ob-row.ob-cur:hover{box-shadow:none}" in src
+          and ".ob-row.sel.ob-cur:hover{box-shadow:inset 2px 0 0 var(--accent)}" in src
+          and ".ob-row.ob-cur{background:#1b2a3d;box-shadow:inset 0 0 0 0.5px #d8dee9}" in src
+          and ".ob-row.sel.ob-cur{background:#233043;box-shadow:inset 2px 0 0 var(--accent),inset 0 0 0 0.5px #d8dee9}" in src
+          and ".ob-wrap:not(.ob-idle) #obBids::before{content:\"\";position:absolute;left:0;right:0;top:-1px;height:2px;background:#5a7596;z-index:2;pointer-events:none}" in src,
+          "")
     check("#2540 JS — 좌측 '기준가 … (호가 현재가)'를 paintOrdRef()로 갱신 · renderOrderbook()에서 호가 갱신/빈 호가 때 함께 동기화(지정가 입력칸·선택 행은 미변경)",
           "function paintOrdRef(){" in src and "const ref = orderRef();" in src.split("function paintOrdRef(){", 1)[1].split("}", 1)[0]
           and "el.textContent = ref && ref.price ? won(ref.price)+\" (\"+ref.src+\")\" : \"—\";" in src.split("function paintOrdRef(){", 1)[1].split("}", 1)[0]
@@ -1137,6 +1144,44 @@ def t4_orderbook_cur_price():
               and first["bs"] == "rgb(216, 222, 233) 0px 0px 0px 0.5px inset"
               and first["bg"] == "rgb(27, 42, 61)",
               str(first)[:300])
+
+        # --- 1-b) #6714 현재호가 행 호버 시 테두리 제거 · 칸 색상(배경) 유지 · 중앙 매수·매도 분리선 유지
+        cur_box = pg.evaluate("""(() => {
+            const r = document.querySelector('#obWrap .ob-row.ob-cur').getBoundingClientRect();
+            return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+        })()""")
+        pg.mouse.move(cur_box["x"], cur_box["y"])
+        time.sleep(0.25)
+        hov = pg.evaluate("""(() => {
+            const el = document.querySelector('#obWrap .ob-row.ob-cur');
+            const cs = el ? getComputedStyle(el) : null;
+            const bids = document.getElementById('obBids');
+            const dv = bids ? getComputedStyle(bids, '::before') : null;
+            return {hover: el ? el.matches(':hover') : false,
+                    bs: cs ? cs.boxShadow : null, bg: cs ? cs.backgroundColor : null,
+                    ol: cs ? cs.outlineStyle : null,
+                    divContent: dv ? dv.content : null, divH: dv ? dv.height : null, divBg: dv ? dv.backgroundColor : null};
+        })()""")
+        check("#6714 현재호가 행 호버 시 테두리(box-shadow) 제거 · 칸 배경색 유지(#1b2a3d) · 중앙 매수·매도 분리선(2px #5a7596) 유지",
+              hov["hover"] is True and hov["bs"] == "none" and hov["bg"] == "rgb(27, 42, 61)" and hov["ol"] == "none"
+              and hov["divContent"] == '""' and hov["divH"] == "2px" and hov["divBg"] == "rgb(90, 117, 150)",
+              str(hov)[:300])
+        pg.evaluate("ORD.type='limit'; $('ordPrice').value='10000'; updateOrderForm();")
+        time.sleep(0.2)
+        pg.mouse.move(cur_box["x"], cur_box["y"])
+        time.sleep(0.2)
+        hovsel = pg.evaluate("""(() => {
+            const el = document.querySelector('#obWrap .ob-row.sel.ob-cur');
+            const cs = el ? getComputedStyle(el) : null;
+            return {n: document.querySelectorAll('#obWrap .ob-row.sel.ob-cur').length,
+                    bs: cs ? cs.boxShadow : null, bg: cs ? cs.backgroundColor : null};
+        })()""")
+        check("#6714 선택+현재호가 행 호버 — 좌측 2px 강조 유지 · 0.5px 테두리만 제거 · 배경 유지(#233043)",
+              hovsel["n"] == 1 and hovsel["bs"] == "rgb(106, 143, 184) 2px 0px 0px 0px inset"
+              and hovsel["bg"] == "rgb(35, 48, 67)", str(hovsel)[:200])
+        pg.evaluate("ORD.type='market'; $('ordPrice').value=''; updateOrderForm();")
+        pg.mouse.move(5, 5)
+        time.sleep(0.2)
 
         # --- 2) 테두리 강조 유무에 따른 행·호가창 높이/위치 0px 밀림
         geo = pg.evaluate("""(() => {
