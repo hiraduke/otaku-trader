@@ -6385,11 +6385,11 @@ def t_ux_upgrade():
               {key: '2026-12-29', label: '12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
                symbols: [{code:'059270', name:'해성에어로보틱스', trades:8, pnl:-41752}],
                symbols_detail: [det('059270', '해성에어로보틱스', 8, -41752, 0, -41752, -0.42)]},
-              {key: '2026-12-30', label: '12-30', trades: 16, pnl: 51548, return_pct: 0.52, pnl_swing: 51548, pnl_scalp: 0,
-               symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:11548},
-                         {code:'466100', name:'클로봇', trades:2, pnl:8000}],
-               symbols_detail: [det('005930', '삼성전자', 4, 20000, 0, 20000, 0.20), det('053800', '안랩', 3, 11548, 0, 11548, 0.12),
-                                det('466100', '클로봇', 2, 8000, 0, 8000, 0.08)]}
+              {key: '2026-12-30', label: '12-30', trades: 9, pnl: 8452, return_pct: 0.08, pnl_swing: 8452, pnl_scalp: 0,
+               symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:-11548},
+                         {code:'466100', name:'클로봇', trades:2, pnl:0}],
+               symbols_detail: [det('005930', '삼성전자', 4, 20000, 0, 20000, 0.20), det('053800', '안랩', 3, -11548, 0, -11548, -0.12),
+                                det('466100', '클로봇', 2, 0, 0, 0, 0.00)]}
             ]};
             const host = document.getElementById('retList');
             if (BUCKET_OPEN.retList) BUCKET_OPEN.retList.clear();
@@ -6422,12 +6422,14 @@ def t_ux_upgrade():
             s = snap();
             const xk0 = s.mains[0].dataset.xk;
             const dTr = [...s.tb.querySelectorAll('tbody tr.ret-det')].filter(tr => tr.dataset.xk === xk0);
-            const dCells = dTr.map(tr => [...tr.querySelectorAll('td')].map(td => ({t: td.innerText.trim(), a: getComputedStyle(td).textAlign, bg: getComputedStyle(td).backgroundColor})));
+            const dCells = dTr.map(tr => [...tr.querySelectorAll('td')].map(td => ({t: td.innerText.trim(), a: getComputedStyle(td).textAlign, bg: getComputedStyle(td).backgroundColor, cls: td.className, color: getComputedStyle(td).color})));
             const mainBg = getComputedStyle(s.mains[0].querySelector('td')).backgroundColor;
+            const mainCells = [...s.mains[0].querySelectorAll('td')].map(td => ({cls: td.className, color: getComputedStyle(td).color}));
+            const negCells = [...s.mains[1].querySelectorAll('td')].map(td => ({cls: td.className, color: getComputedStyle(td).color}));
             const nextMainIdx = s.all.findIndex(tr => tr === s.mains[1]);
             const firstDetIdx = s.all.findIndex(tr => tr === dTr[0]);
             const open1 = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], xpOpen: s.mains[0].classList.contains('xp-open'),
-                           dCells, mainBg, nextMainIdx, firstDetIdx, nDet: dTr.length, dVis: dTr.every(tr => !tr.hidden),
+                           dCells, mainBg, mainCells, negCells, nextMainIdx, firstDetIdx, nDet: dTr.length, dVis: dTr.every(tr => !tr.hidden),
                            dNextLabel: (s.all[nextMainIdx - 1] || {}).className || '',
                            clip1: [...s.tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).length,
                            overflow1: host.scrollWidth - host.clientWidth};
@@ -6457,7 +6459,7 @@ def t_ux_upgrade():
                     afterVis: afterClose0.vis, afterExp: afterClose0.exp, persist, zeroRow};
         })()""")
         oc = ax["open1"]["dCells"]
-        check("#6592 일자별 표 행 클릭 아코디언 — 첫 클릭 시 종목별 상세가 다음 행과 사이에 · 재클릭 접힘 · Enter/Space · 여러 행 독립 · 재렌더 유지 · 0건 행 제외 · 열 사이 여백",
+        check("#6592 일자별 표 행 클릭 아코디언 — 첫 클릭 시 종목별 상세가 다음 행과 사이에 · 재클릭 접힘 · Enter/Space · 여러 행 독립 · 재렌더 유지 · 0건 행 제외 · 열 사이 여백 · #6808 손익 색상 · #6819 펼침 행과 같은 바탕색",
               ax["collapsed"]["seq"] == "mdddmdm" and ax["collapsed"]["vis"] == 0
               and ax["collapsed"]["xp"] == [True, True, False] and ax["collapsed"]["ics"] == ["▸", "▸", ""]
               and ax["collapsed"]["exp"] == ["false", "false", "-"] and ax["collapsed"]["detHidden"]
@@ -6468,8 +6470,22 @@ def t_ux_upgrade():
               and ax["open1"]["nextMainIdx"] == 4 and ax["open1"]["dNextLabel"].find("ret-det") >= 0
               and len(oc) == 3 and [c["t"] for c in oc[0]] == ["", "삼성전자", "4건", "+20,000원", "0원", "+20,000원", "+0.20%"]
               and [c["a"] for c in oc[0]] == ["left", "left", "right", "right", "right", "right", "right"]
-              and [c["t"] for c in oc[1]] == ["", "안랩", "3건", "+11,548원", "0원", "+11,548원", "+0.12%"]
-              and oc[0][1]["bg"] == "rgb(10, 14, 19)" and oc[0][1]["bg"] != ax["open1"]["mainBg"]
+              and [c["t"] for c in oc[1]] == ["", "안랩", "3건", "-11,548원", "0원", "-11,548원", "-0.12%"]
+              and [c["t"] for c in oc[2]] == ["", "클로봇", "2건", "0원", "0원", "0원", "0.00%"]
+              and [c["a"] for c in oc[1]] == ["left", "left", "right", "right", "right", "right", "right"]
+              # #6819: 펼침 종목 행 바탕색 = 클릭해 펼친 상위 행과 동일(기존 어두운 #0a0e13 아님)
+              and all(c["bg"] == ax["open1"]["mainBg"] for row in oc for c in row)
+              and oc[0][1]["bg"] != "rgb(10, 14, 19)"
+              # #6808: 펼침 종목 행 손익·수익률 색상 = 상위 행과 같은 규칙(수익 빨강 up · 손실 파랑 down · 0 zero)
+              and oc[0][3]["cls"] == "num up" and oc[0][4]["cls"] == "num zero" and oc[0][5]["cls"] == "num up" and oc[0][6]["cls"] == "num up"
+              and oc[1][3]["cls"] == "num down" and oc[1][4]["cls"] == "num zero" and oc[1][5]["cls"] == "num down" and oc[1][6]["cls"] == "num down"
+              and all(oc[2][k]["cls"] == "num zero" for k in (3, 4, 5, 6))
+              and oc[0][3]["color"] == ax["open1"]["mainCells"][3]["color"]
+              and oc[0][4]["color"] == ax["open1"]["mainCells"][4]["color"]
+              and oc[1][3]["color"] == ax["open1"]["negCells"][3]["color"]
+              and oc[2][3]["color"] == ax["open1"]["mainCells"][4]["color"]
+              and oc[2][6]["color"] == ax["open1"]["mainCells"][4]["color"]
+              and ax["open1"]["mainCells"][3]["color"] != ax["open1"]["negCells"][3]["color"]
               and ax["open1"]["clip1"] == 0 and ax["open1"]["overflow1"] <= 1
               and ax["closed"]["vis"] == 0 and ax["closed"]["exp"] == "false" and ax["closed"]["ic"] == "▸" and ax["closed"]["detHidden"]
               and ax["kbOpen"] == {"vis": 3, "exp": "true"} and ax["kbClose"] == {"vis": 0, "exp": "false"}

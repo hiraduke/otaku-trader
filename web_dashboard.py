@@ -15726,12 +15726,19 @@ table.dt th.th-sell .ts-short{display:none}
 #retList table.dt tbody tr.xp-row:hover td,#perfList table.dt tbody tr.xp-row:hover td{background:#1b2432}
 #retList table.dt tbody tr.xp-row:focus-visible,#perfList table.dt tbody tr.xp-row:focus-visible{outline:1px solid #4d6b8f;outline-offset:-1px}
 #retList table.dt tbody tr.xp-open td,#perfList table.dt tbody tr.xp-open td{background:#182130}
+/* #6819: 펼친(클릭한) 상위 행은 호버 중에도 펼침 바탕색 그대로 — 펼침 상세 행과 같은 바탕색 유지 */
+#retList table.dt tbody tr.xp-open:hover td,#perfList table.dt tbody tr.xp-open:hover td{background:#182130}
 #retList table.dt td.day-col .xp-ic,#perfList table.dt td.day-col .xp-ic{display:inline-block;width:11px;margin-right:1px;color:#8095ad;font-size:12px;line-height:1;text-align:center}
 #retList table.dt tr.xp-open td.day-col .xp-ic,#perfList table.dt tr.xp-open td.day-col .xp-ic{color:#cfe0f2}
-#retList table.dt tbody tr.ret-det td,#perfList table.dt tbody tr.ret-det td{background:#0a0e13;border-bottom:1px solid #1a232e;color:#b9c9dc}
-#retList table.dt tbody tr.ret-det:hover td,#perfList table.dt tbody tr.ret-det:hover td{background:#0a0e13}
+/* #6819: 펼침 종목 행 바탕색 = 클릭한 상위 행(펼침 #182130)과 동일 — 계층은 좌측 들여쓰기선·여백으로 구분 */
+#retList table.dt tbody tr.ret-det td,#perfList table.dt tbody tr.ret-det td{background:#182130;border-bottom:1px solid #1a232e;color:#b9c9dc}
+#retList table.dt tbody tr.ret-det:hover td,#perfList table.dt tbody tr.ret-det:hover td{background:#182130}
 #retList table.dt tbody tr.ret-det td.d-sp,#perfList table.dt tbody tr.ret-det td.d-sp{border-left:2px solid #2c3e53}
 #retList table.dt tbody tr.ret-det td.d-sym,#perfList table.dt tbody tr.ret-det td.d-sym{padding-left:14px;color:#cfe0f2;text-overflow:ellipsis}
+/* #6808: 펼침 종목 행 손익·수익률 색상 — 상위 행과 같은 .up/.down/.zero 규칙(수익 빨강 · 손실 파랑 · 0 기본색) */
+#retList table.dt tbody tr.ret-det td.up,#perfList table.dt tbody tr.ret-det td.up{color:var(--up)}
+#retList table.dt tbody tr.ret-det td.down,#perfList table.dt tbody tr.ret-det td.down{color:var(--down)}
+#retList table.dt tbody tr.ret-det td.zero,#perfList table.dt tbody tr.ret-det td.zero{color:var(--muted)}
 #retList table.dt tbody tr.ret-det[hidden],#perfList table.dt tbody tr.ret-det[hidden]{display:none}
 /* #6592: '매도 체결' ↔ '스윙' 열 사이 가로 여백 — 숫자가 붙어 보이지 않게 */
 #retList table.dt th:nth-child(3),#retList table.dt td:nth-child(3),
