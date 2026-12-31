@@ -5679,7 +5679,8 @@ def _bucket_key(ts: str, trade_date: str, period: str):
     if period == "hourly":
         return dt.strftime("%Y-%m-%d %H"), dt.strftime("%H" ) + ":00"
     if period == "daily":
-        return dt.strftime("%Y-%m-%d"), dt.strftime("%m-%d")
+        # #7282: 일자별 표 '일자' 열 — MM-DD 대신 YYYY-MM-DD 전체 표기
+        return dt.strftime("%Y-%m-%d"), dt.strftime("%Y-%m-%d")
     if period == "weekly":
         y, w, _ = dt.isocalendar()
         return f"{y}-W{w:02d}", f"{w}주"
@@ -15733,7 +15734,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 #retList{overflow-x:auto}
 #retList table.dt{width:100%;table-layout:auto}
 /* #6456~#6460 일자·종목 분리 — 일자 열은 좁게, 종목 열은 남는 폭을 쓰고 넘치면 말줄임(전체 목록은 title 툴팁) */
-#retList table.dt td.day-col{white-space:nowrap}
+#retList table.dt td.day-col,#perfList table.dt td.day-col{white-space:nowrap}
 table.dt th.th-sell .ts-short{display:none}
 #retList table.dt td.day-syms,#perfList table.dt td.day-syms,
 #retList table.dt td.d-sym,#perfList table.dt td.d-sym{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#cfe0f2}
@@ -15757,8 +15758,6 @@ table.dt th.th-sell .ts-short{display:none}
 #retList table.dt tbody tr.xp-open td,#perfList table.dt tbody tr.xp-open td{background:#182130}
 /* #6819: 펼친(클릭한) 상위 행은 호버 중에도 펼침 바탕색 그대로 — 펼침 상세 행과 같은 바탕색 유지 */
 #retList table.dt tbody tr.xp-open:hover td,#perfList table.dt tbody tr.xp-open:hover td{background:#182130}
-#retList table.dt td.day-col .xp-ic,#perfList table.dt td.day-col .xp-ic{display:inline-block;width:11px;margin-right:1px;color:#8095ad;font-size:12px;line-height:1;text-align:center}
-#retList table.dt tr.xp-open td.day-col .xp-ic,#perfList table.dt tr.xp-open td.day-col .xp-ic{color:#cfe0f2}
 /* #6819: 펼침 종목 행 바탕색 = 클릭한 상위 행(펼침 #182130)과 동일 — 계층은 좌측 들여쓰기선·여백으로 구분 */
 #retList table.dt tbody tr.ret-det td,#perfList table.dt tbody tr.ret-det td{background:#182130;border-bottom:1px solid #1a232e;color:#b9c9dc}
 #retList table.dt tbody tr.ret-det:hover td,#perfList table.dt tbody tr.ret-det:hover td{background:#182130}
@@ -15783,7 +15782,6 @@ table.dt th.th-sell .ts-short{display:none}
   #retList table.dt td,#retList table.dt th{font-size:11px}
   #retList table.dt th:nth-child(3),#retList table.dt td:nth-child(3){padding-right:8px}
   #retList table.dt th:nth-child(4),#retList table.dt td:nth-child(4){padding-left:2px}
-  #retList table.dt td.day-col .xp-ic{width:10px;margin-right:0}
 }
 /* 메인 행 비율: 잔고·수익률 칸에 그래프 높이 확보 */
 .hts-grid{grid-template-rows:minmax(0,42fr) minmax(0,58fr)}
@@ -26373,7 +26371,6 @@ function toggleBucketDetail(tr){
   host.querySelectorAll("tr.ret-det").forEach(d => { if (d.dataset.xk === xk) d.hidden = !open; });
   tr.classList.toggle("xp-open", open);
   tr.setAttribute("aria-expanded", open ? "true" : "false");
-  const ic = tr.querySelector(".xp-ic"); if (ic) ic.textContent = open ? "▾" : "▸";
 }
 /* #6459: 일자별 '종목' 칸 문구 — 넓으면 종목명을 여러 개 그대로, 좁으면 '대표 1종 외 N종'(전체 목록은 title 툴팁) */
 function bucketSymbolsText(syms, width){
@@ -26423,7 +26420,7 @@ function paintBucketList(listId, headId, period, data){
     const open = canXp && openSet.has(xk);
     const main = `
     <tr class="ret-tr${canXp ? " xp-row" : ""}${open ? " xp-open" : ""}"${canXp ? ` data-xk="${esc(xk)}" tabindex="0" aria-expanded="${open ? "true" : "false"}"` : ""}>
-      <td class="l day-col">${canXp ? `<span class="xp-ic" aria-hidden="true">${open ? "▾" : "▸"}</span> ` : ""}<b>${esc(r.label)}</b></td>
+      <td class="l day-col"><b>${esc(r.label)}</b></td>
       <td class="l day-syms"${symTip ? ` title="${esc(symTip)}"` : ""}>${symTxt ? esc(symTxt) : ""}</td>
       <td class="num">${n(r.trades)}건</td>
       <td class="num ${cls(r.pnl_swing)}">${signedWon(r.pnl_swing)}</td>
