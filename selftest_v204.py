@@ -6346,10 +6346,10 @@ def t_ux_upgrade():
         # --- #6456~#6460 일자별 표: 일자·건수 분리 + '종목' 열 + 헤더 '매도 체결' 명확화
         dl = pg.evaluate(r"""(() => {
             const fake = {buckets: [
-              {key: '2026-12-28', label: '12-28', trades: 0, pnl: 0, return_pct: 0, pnl_swing: 0, pnl_scalp: 0, symbols: []},
-              {key: '2026-12-29', label: '12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
+              {key: '2026-12-28', label: '2026-12-28', trades: 0, pnl: 0, return_pct: 0, pnl_swing: 0, pnl_scalp: 0, symbols: []},
+              {key: '2026-12-29', label: '2026-12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
                symbols: [{code:'059270', name:'해성에어로보틱스', trades:8, pnl:-41752}]},
-              {key: '2026-12-30', label: '12-30', trades: 16, pnl: 51548, return_pct: 0.52, pnl_swing: 51548, pnl_scalp: 0,
+              {key: '2026-12-30', label: '2026-12-30', trades: 16, pnl: 51548, return_pct: 0.52, pnl_swing: 51548, pnl_scalp: 0,
                symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:11548},
                          {code:'466100', name:'클로봇', trades:2, pnl:8000}, {code:'257720', name:'실리콘투', trades:2, pnl:5000},
                          {code:'059270', name:'해성에어로보틱스', trades:1, pnl:2000}, {code:'310210', name:'보로노이', trades:1, pnl:2000},
@@ -6364,28 +6364,41 @@ def t_ux_upgrade():
               t: td.innerText.replace(/\s+/g, ' ').trim(), a: getComputedStyle(td).textAlign, tip: td.title || ''})));
             const clip = [...tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).map(c => c.innerText.trim());
             const overflowX = host.scrollWidth - host.clientWidth;
+            // #7282: 앞 삼각형 펼침 아이콘(.xp-ic/▸/▾) 제거 · 일자 칸 한 줄(nowrap)
+            const noTri = !tb.querySelector('.xp-ic') && !/[\u25b8\u25be]/.test(tb.innerText)
+                          && ![...tb.querySelectorAll('tbody tr')].some(tr => tr.cells[0].querySelector('span'));
+            const dayWrap = getComputedStyle(tb.querySelector('tbody td.day-col')).whiteSpace;
             paintBucketList('retList', 'retListHead', RET.period, RET.data || {buckets: []});
-            return {ths, thCenter, rows, clip, overflowX, tradeThTip};
+            return {ths, thCenter, rows, clip, overflowX, tradeThTip, noTri, dayWrap};
         })()""")
         check("#6456~#6460 일자별 표 실화면 — 열 분리(일자|종목|매도 체결|스윙|단타|총 수익|수익률) · 헤더 가운데 · 문자(일자·종목) 좌측/숫자 우측 · 0건 행 종목 빈 칸 · 가로 넘침/잘림 0",
               dl["ths"] == ["일자", "종목", "매도 체결", "스윙", "단타", "총 수익", "수익률"] and dl["thCenter"]
-              and [r[0]["t"] for r in dl["rows"]] == ["12-30", "12-29", "12-28"]
-              and [c["t"] for c in dl["rows"][0]] == ["12-30", "삼성전자 외 7종", "16건", "+51,548원", "0원", "+51,548원", "+0.52%"]
+              and [r[0]["t"] for r in dl["rows"]] == ["2026-12-30", "2026-12-29", "2026-12-28"]
+              and [c["t"] for c in dl["rows"][0]] == ["2026-12-30", "삼성전자 외 7종", "16건", "+51,548원", "0원", "+51,548원", "+0.52%"]
+              and dl["noTri"] and dl["dayWrap"] == "nowrap"
               and "해성에어로보틱스" in dl["rows"][0][1]["tip"]
               and [c["a"] for c in dl["rows"][0]] == ["left", "left", "right", "right", "right", "right", "right"]
               and dl["rows"][1][1]["t"] == "해성에어로보틱스"
               and dl["rows"][2][1]["t"] == "" and dl["rows"][2][2]["t"] == "0건"
               and dl["clip"] == [] and dl["overflowX"] <= 1 and "매수" in dl["tradeThTip"],
               str(dl)[:420])
+        # --- #7282 일자별 '일자' 열 YYYY-MM-DD 전체 표기 · 앞 삼각형 펼침 아이콘(▸/▾) 제거
+        bk = {"d": wd._bucket_key("2026-12-23T09:00:00", "20261223", "daily"),
+              "h": wd._bucket_key("2026-12-23T09:00:00", "20261223", "hourly"),
+              "m": wd._bucket_key("2026-12-23T09:00:00", "20261223", "monthly"),
+              "y": wd._bucket_key("2026-12-23T09:00:00", "20261223", "yearly")}
+        check("#7282 _bucket_key daily — key·label 모두 YYYY-MM-DD 전체 표기(2026-12-23) · 시간별/월별/년별 표기는 그대로",
+              bk["d"] == ("2026-12-23", "2026-12-23") and bk["h"] == ("2026-12-23 09", "09:00")
+              and bk["m"] == ("2026-12", "2026-12") and bk["y"] == ("2026", "2026"), str(bk))
         # --- #6592 일자별 표 행 클릭 아코디언 — 펼치면 행 바로 뒤(다음 행과 사이)에 종목별 상세, 다시 클릭하면 접힘
         ax = pg.evaluate(r"""(() => {
             const det = (code, name, trades, sw, sc, pnl, ret) => ({code, name, trades, pnl_swing: sw, pnl_scalp: sc, pnl, return_pct: ret});
             const fake = {base_capital: 10000000, buckets: [
-              {key: '2026-12-28', label: '12-28', trades: 0, pnl: 0, return_pct: 0, pnl_swing: 0, pnl_scalp: 0, symbols: [], symbols_detail: []},
-              {key: '2026-12-29', label: '12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
+              {key: '2026-12-28', label: '2026-12-28', trades: 0, pnl: 0, return_pct: 0, pnl_swing: 0, pnl_scalp: 0, symbols: [], symbols_detail: []},
+              {key: '2026-12-29', label: '2026-12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
                symbols: [{code:'059270', name:'해성에어로보틱스', trades:8, pnl:-41752}],
                symbols_detail: [det('059270', '해성에어로보틱스', 8, -41752, 0, -41752, -0.42)]},
-              {key: '2026-12-30', label: '12-30', trades: 9, pnl: 8452, return_pct: 0.08, pnl_swing: 8452, pnl_scalp: 0,
+              {key: '2026-12-30', label: '2026-12-30', trades: 9, pnl: 8452, return_pct: 0.08, pnl_swing: 8452, pnl_scalp: 0,
                symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:-11548},
                          {code:'466100', name:'클로봇', trades:2, pnl:0}],
                symbols_detail: [det('005930', '삼성전자', 4, 20000, 0, 20000, 0.20), det('053800', '안랩', 3, -11548, 0, -11548, -0.12),
@@ -6402,7 +6415,8 @@ def t_ux_upgrade():
                 seq: all.map(tr => tr.classList.contains('ret-det') ? 'd' : 'm').join(''),
                 vis: dets.filter(tr => !tr.hidden && tr.offsetParent !== null).length,
                 exp: mains.map(tr => tr.getAttribute('aria-expanded') || '-'),
-                ics: mains.map(tr => (tr.querySelector('.xp-ic') || {}).textContent || ''),
+                ics: mains.map(tr => tr.querySelector('.xp-ic') ? 'ic' : ''),
+                tri: /[\u25b8\u25be]/.test(tb.innerText),
                 xp: mains.map(tr => tr.classList.contains('xp-row'))};
             };
             paintBucketList('retList', 'retListHead', 'daily', fake);
@@ -6413,7 +6427,7 @@ def t_ux_upgrade():
             const r3 = document.createRange(); r3.selectNodeContents(tds0[2]);
             const r4 = document.createRange(); r4.selectNodeContents(tds0[3]);
             const textGap = Math.round(r4.getBoundingClientRect().left - r3.getBoundingClientRect().right);
-            const collapsed = {seq: s.seq, vis: s.vis, exp: s.exp, ics: s.ics, xp: s.xp, detHidden: s.dets.every(tr => tr.hidden),
+            const collapsed = {seq: s.seq, vis: s.vis, exp: s.exp, ics: s.ics, tri: s.tri, xp: s.xp, detHidden: s.dets.every(tr => tr.hidden),
                               thPad, textGap,
                               clip0: [...s.tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).length,
                               overflow0: host.scrollWidth - host.clientWidth};
@@ -6428,7 +6442,7 @@ def t_ux_upgrade():
             const negCells = [...s.mains[1].querySelectorAll('td')].map(td => ({cls: td.className, color: getComputedStyle(td).color}));
             const nextMainIdx = s.all.findIndex(tr => tr === s.mains[1]);
             const firstDetIdx = s.all.findIndex(tr => tr === dTr[0]);
-            const open1 = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], xpOpen: s.mains[0].classList.contains('xp-open'),
+            const open1 = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], tri: s.tri, xpOpen: s.mains[0].classList.contains('xp-open'),
                            dCells, mainBg, mainCells, negCells, nextMainIdx, firstDetIdx, nDet: dTr.length, dVis: dTr.every(tr => !tr.hidden),
                            dNextLabel: (s.all[nextMainIdx - 1] || {}).className || '',
                            clip1: [...s.tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).length,
@@ -6436,7 +6450,7 @@ def t_ux_upgrade():
             // 2) 같은 행 다시 클릭 → 접힘
             s.mains[0].click();
             s = snap();
-            const closed = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], detHidden: s.dets.every(tr => tr.hidden)};
+            const closed = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], tri: s.tri, detHidden: s.dets.every(tr => tr.hidden)};
             // 3) 키보드 Enter 펼침 · Space 접힘
             s.mains[0].dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
             const kb1 = snap(); const kbOpen = {vis: kb1.vis, exp: kb1.exp[0]};
@@ -6461,11 +6475,11 @@ def t_ux_upgrade():
         oc = ax["open1"]["dCells"]
         check("#6592 일자별 표 행 클릭 아코디언 — 첫 클릭 시 종목별 상세가 다음 행과 사이에 · 재클릭 접힘 · Enter/Space · 여러 행 독립 · 재렌더 유지 · 0건 행 제외 · 열 사이 여백 · #6808 손익 색상 · #6819 펼침 행과 같은 바탕색",
               ax["collapsed"]["seq"] == "mdddmdm" and ax["collapsed"]["vis"] == 0
-              and ax["collapsed"]["xp"] == [True, True, False] and ax["collapsed"]["ics"] == ["▸", "▸", ""]
+              and ax["collapsed"]["xp"] == [True, True, False] and ax["collapsed"]["ics"] == ["", "", ""] and not ax["collapsed"]["tri"]
               and ax["collapsed"]["exp"] == ["false", "false", "-"] and ax["collapsed"]["detHidden"]
               and ax["collapsed"]["clip0"] == 0 and ax["collapsed"]["overflow0"] <= 1
               and ax["collapsed"]["thPad"] >= 14 and ax["collapsed"]["textGap"] >= 12
-              and ax["open1"]["vis"] == 3 and ax["open1"]["exp"] == "true" and ax["open1"]["ic"] == "▾" and ax["open1"]["xpOpen"]
+              and ax["open1"]["vis"] == 3 and ax["open1"]["exp"] == "true" and ax["open1"]["ic"] == "" and not ax["open1"]["tri"] and ax["open1"]["xpOpen"]
               and ax["open1"]["nDet"] == 3 and ax["open1"]["dVis"] and ax["open1"]["firstDetIdx"] == 1
               and ax["open1"]["nextMainIdx"] == 4 and ax["open1"]["dNextLabel"].find("ret-det") >= 0
               and len(oc) == 3 and [c["t"] for c in oc[0]] == ["", "삼성전자", "4건", "+20,000원", "0원", "+20,000원", "+0.20%"]
@@ -6487,7 +6501,7 @@ def t_ux_upgrade():
               and oc[2][6]["color"] == ax["open1"]["mainCells"][4]["color"]
               and ax["open1"]["mainCells"][3]["color"] != ax["open1"]["negCells"][3]["color"]
               and ax["open1"]["clip1"] == 0 and ax["open1"]["overflow1"] <= 1
-              and ax["closed"]["vis"] == 0 and ax["closed"]["exp"] == "false" and ax["closed"]["ic"] == "▸" and ax["closed"]["detHidden"]
+              and ax["closed"]["vis"] == 0 and ax["closed"]["exp"] == "false" and ax["closed"]["ic"] == "" and not ax["closed"]["tri"] and ax["closed"]["detHidden"]
               and ax["kbOpen"] == {"vis": 3, "exp": "true"} and ax["kbClose"] == {"vis": 0, "exp": "false"}
               and ax["bothVis"] == 4 and ax["bothExp"] == ["true", "true", "-"]
               and ax["afterVis"] == 1 and ax["afterExp"] == ["false", "true", "-"]
@@ -6498,7 +6512,7 @@ def t_ux_upgrade():
         sub = pg.evaluate(r"""(async () => {
             const det = (code, name, trades, sw, sc, pnl, ret) => ({code, name, trades, pnl_swing: sw, pnl_scalp: sc, pnl, return_pct: ret});
             const fake = {base_capital: 10000000, buckets: [
-              {key: '2026-12-30', label: '12-30', trades: 9, pnl: 8452, return_pct: 0.08, pnl_swing: 8452, pnl_scalp: 0,
+              {key: '2026-12-30', label: '2026-12-30', trades: 9, pnl: 8452, return_pct: 0.08, pnl_swing: 8452, pnl_scalp: 0,
                symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:-11548},
                          {code:'466100', name:'클로봇', trades:2, pnl:0}],
                symbols_detail: [det('005930', '삼성전자', 4, 20000, 0, 20000, 0.20), det('053800', '안랩', 3, -11548, 0, -11548, -0.12),
