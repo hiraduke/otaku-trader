@@ -15932,11 +15932,12 @@ table.dt th.th-sell .ts-short{display:none}
 .log-panel>.log-filters .log-mode-sel option[value="real"]{color:#d9949c}
 .log-panel>.log-filters .log-side-sel option[value="buy"]{color:#f07c86}
 .log-panel>.log-filters .log-side-sel option[value="sell"]{color:#6ea8f5}
-/* #6094 체결내역 손익 열 잘림 — 모드 배지는 보유종목 표와 같은 짧은 이름(가상/모의/실전)·좁은 여백, 1600px 이하는 일자별 표(#retList)처럼 12px·좁은 여백으로 9열을 수용 */
-#fillTable .mode-chip{font-size:12px;padding:0 1px;line-height:1.55;max-width:100%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* #6094·#6757 체결내역·미체결내역 손익/열 폭 — 1600px 이하는 일자별 표(#retList)처럼 12px·좁은 여백으로 열을 수용 (모드 열 삭제 후 체결내역 8열·미체결내역 7열) */
 @media (max-width:1600px){
   #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}
   #fillTable tbody td{font-size:12px}
+  #unfTable th,#unfTable td{padding-left:2px;padding-right:2px}
+  #unfTable tbody td{font-size:12px}
 }
 /* #4622 차트 호버 조건식 — 헤더 1줄 + [A]/[B]/[C]/[D] 1줄 1조건 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 */
 .ce-chart-hover .ce-cond-row{margin-top:2px}
@@ -17945,12 +17946,14 @@ function renderFills(s){
   const rows = tblRowsFor(s, "fills");
   const fs = $("fillSub"); if (fs) fs.textContent = midCntText(rows.length);
   const wrap = $("fillWrap"); if (!wrap) return;
-  const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="c-ctr">전략</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
-  // 체결내역 열 폭 — 모드·일시·종목·전략·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
-  // #6094: 손익 9% → 17%(금액 16.5%) — 매도 실현손익(+6,547,123원)이 1440px·1920px 모두에서 말줄임 없이 보이게
-  const cols = `<colgroup><col style="width:7.5%"><col style="width:8%"><col style="width:8.5%"><col style="width:15%"><col style="width:6%"><col style="width:8.5%"><col style="width:13%"><col style="width:16.5%"><col style="width:17%"></colgroup>`;
+  // #6640·#6757: 모드 열 삭제 · 전략 열을 맨 앞으로 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익
+  const head = `<thead><tr><th class="c-ctr">전략</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="num">수량</th><th class="num">체결가</th><th class="num">금액</th><th class="num">손익</th></tr></thead>`;
+  // 체결내역 열 폭 — 일시·종목·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
+  // #6094: 손익 17%(금액 16.5%) — 매도 실현손익(+6,547,123원)이 1440px·1920px 모두에서 말줄임 없이 보이게
+  // #6757: 모드(7.5%) 삭제분을 전략(6% → 13.5%)으로 — 합계 100%
+  const cols = `<colgroup><col style="width:13.5%"><col style="width:8%"><col style="width:8.5%"><col style="width:15%"><col style="width:8.5%"><col style="width:13%"><col style="width:16.5%"><col style="width:17%"></colgroup>`;
   if (!rows.length){
-    wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="9">체결 내역이 없습니다.</td></tr></tbody></table>`;
+    wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="8">체결 내역이 없습니다.</td></tr></tbody></table>`;
     return;
   }
   const fmd = f => normMode(f.mode || (s && s.mode) || "dry");
@@ -17958,11 +17961,10 @@ function renderFills(s){
     const fullTs = String(f.ts || "").replace("T", " ");
     const ts = fullTs.length >= 16 ? fullTs.slice(11, 16) : fullTs.slice(5, 16);
     return `<tr class="fill-tr clickable" data-code="${esc(f.code)}" data-mode="${esc(fmd(f))}" title="${esc(f.reason)}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(fmd(f))}">${esc(modeChipShort(fmd(f)))}</span></td>
+      <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"))}</td>
       <td class="c-ctr" title="${esc(fullTs)}">${esc(ts)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
       <td class="l"><b>${esc(f.name||"—")}</b></td>
-      <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"))}</td>
       <td class="num">${n(f.qty)}주</td>
       <td class="num">${won(f.price)}</td>
       <td class="num">${won(f.amount)}</td>
@@ -17981,8 +17983,9 @@ function renderUnfilled(s){
   const rows = tblRowsFor(s, "unfilled");
   const us = $("unfSub"); if (us) us.textContent = midCntText(rows.length);
   const wrap = $("unfWrap"); if (!wrap) return;
-  const head = `<thead><tr><th class="c-ctr">모드</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="num">수량</th><th class="num">주문가</th><th class="c-ctr">취소</th></tr></thead>`;
-  const cols = `<colgroup><col style="width:12%"><col style="width:10%"><col style="width:8%"><col style="width:28%"><col style="width:12%"><col style="width:17%"><col style="width:13%"></colgroup>`;
+  // #6757: 모드 열 삭제 · 전략 열을 맨 앞으로 — 전략 | 일시 | 구분 | 종목 | 수량 | 주문가 | 취소 (합계 100%)
+  const head = `<thead><tr><th class="c-ctr">전략</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="num">수량</th><th class="num">주문가</th><th class="c-ctr">취소</th></tr></thead>`;
+  const cols = `<colgroup><col style="width:16%"><col style="width:10%"><col style="width:8%"><col style="width:24%"><col style="width:11%"><col style="width:18%"><col style="width:13%"></colgroup>`;
   if (!rows.length){
     wrap.innerHTML = `<table class="dt dock-table" id="unfTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="7">미체결 주문 없음</td></tr></tbody></table>`;
     return;
@@ -18000,7 +18003,7 @@ function renderUnfilled(s){
     const tip = [o.odno ? "주문번호 " + o.odno : "", o.status || "", (o.source === "manual" ? "수동 주문" : "자동매매 주문"),
                  `주문 ${n(o.qty)}주`, (Number(o.filled) > 0 ? `체결 ${n(o.filled)}주` : ""), `잔량 ${n(rem)}주`].filter(Boolean).join(" · ");
     return `<tr class="unf-tr" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="${esc(tip)}">
-      <td class="c-ctr"><span class="mode-chip mode-${esc(md)}" title="${esc(modeChipLabel(md))}">${esc(modeChipShort(md))}</span></td>
+      <td class="c-ctr">${stratChip(o.strategy || rowStrategy(o.code, o.note), o.strategy_name || strategyNameFor(o, o.side, o.strategy === "scalp" ? "scalp" : "swing"), (isSell ? "매도 전략" : "매수 전략"))}</td>
       <td class="c-ctr" title="${esc(tsTip)}">${esc(ts || "—")}</td>
       <td class="c-ctr">${side}</td>
       <td class="l"><b>${esc(o.name || "—")}</b></td>

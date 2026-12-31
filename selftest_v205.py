@@ -6095,21 +6095,54 @@ def t_fill_marker_gap_nxt_5853():
 
 
 def t_fills_pnl_col_width_6094():
-    print("\n[31] #6094 체결내역 손익 열 폭 잘림 — 손익 9%→17% · 모드 배지 짧은 이름(modeChipShort) · 1600px 이하 압축 CSS")
+    print("\n[31] #6094·#6640·#6757 체결내역·미체결내역 열 — 손익 열 폭 · 모드 열 삭제 · 전략 열 맨 앞 · 1600px 이하 압축 CSS")
     src = _read("web_dashboard.py")
     rf = src.split("function renderFills(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0]
+    ru = src.split("function renderUnfilled(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0]
     mc = re.search(r"const cols = `<colgroup>(.*?)</colgroup>`", rf)
     widths = [float(x) for x in re.findall(r"width:([\d.]+)%", mc.group(1))] if mc else []
-    check("#6094 체결내역 colgroup 9열 합 100% · 손익 ≥16%(17%) · 금액 ≥15%(16.5%) — 매도 실현손익(+6,547,123원) 수용 폭",
-          len(widths) == 9 and abs(sum(widths) - 100.0) < 0.01 and widths[8] >= 16 and widths[7] >= 15,
+    check("#6094·#6757 체결내역 colgroup 8열 합 100% · 손익 17% · 금액 16.5% · 전략 13.5% — 매도 실현손익(+6,547,123원) 수용 폭",
+          len(widths) == 8 and abs(sum(widths) - 100.0) < 0.01 and widths[7] >= 16 and widths[6] >= 15
+          and widths[0] >= 13,
           str(widths))
-    check("#6094 체결내역 모드 배지 — 보유종목 표와 같은 짧은 이름(modeChipShort: 가상/모의/실전)으로 통일 · 체결내역 행에 modeChipLabel 없음",
-          "modeChipShort(fmd(f))" in rf and "modeChipLabel(fmd(f))" not in rf, "")
+    check("#6757 체결내역 모드 열 삭제 — 모드 배지(mode-chip)·modeChipShort 없음 · 모드 필터용 data-mode 유지 · 빈 행 colspan 8",
+          "mode-chip" not in rf and "modeChipShort" not in rf and 'data-mode="${esc(fmd(f))}"' in rf
+          and 'colspan="8"' in rf, "")
     check("#6094 매수 행 손익 `—` 표시는 그대로(의도된 설계) · 매도 행만 signedWon(f.pnl)",
           'f.side==="sell"?signedWon(f.pnl):"—"' in rf, "")
-    check("#6094 좁은 화면 CSS — 1600px 이하 체결내역 12px·좁은 여백(일자별 표 #retList 와 같은 방식) · 체결내역 모드 배지 좁은 패딩(보유종목 표와 동일)",
-          "#fillTable .mode-chip{font-size:12px;padding:0 1px;" in src and "#fillTable tbody td{font-size:12px}" in src
+    check("#6094·#6757 좁은 화면 CSS — 1600px 이하 체결내역·미체결내역 12px·좁은 여백(일자별 표 #retList 와 같은 방식) · 모드 배지 전용 규칙 제거",
+          "#fillTable .mode-chip" not in src and "#fillTable tbody td{font-size:12px}" in src
+          and "#unfTable tbody td{font-size:12px}" in src
           and "@media (max-width:1600px){\n  #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}" in src, "")
+    # #6640·#6757: 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익
+    hm = re.search(r"<thead><tr>(.*?)</tr></thead>", rf)
+    hths = re.findall(r"<th[^>]*>(.*?)</th>", hm.group(1)) if hm else []
+    order_keys = ['stratChip(f.strategy || rowStrategy(f.code, f.reason)',
+                  'title="${esc(fullTs)}"', 'esc(f.side_label)', 'esc(f.name||"—")',
+                  '${n(f.qty)}주', '${won(f.price)}', '${won(f.amount)}', 'f.side==="sell"?signedWon(f.pnl):"—"']
+    order_pos = [rf.find(k) for k in order_keys]
+    check("#6640·#6757 체결내역 열 순서 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익` (모드 열 없음) · colgroup 폭(13.5·8·8.5·15·8.5·13·16.5·17%) · 데이터 셀 순서 일치",
+          hths == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"]
+          and widths == [13.5, 8.0, 8.5, 15.0, 8.5, 13.0, 16.5, 17.0]
+          and all(p >= 0 for p in order_pos) and order_pos == sorted(order_pos),
+          f"ths={hths} widths={widths} pos={order_pos}")
+    # #6757: 미체결내역 — 모드 열 삭제 · 전략 열 맨 앞
+    mu = re.search(r"const cols = `<colgroup>(.*?)</colgroup>`", ru)
+    uwidths = [float(x) for x in re.findall(r"width:([\d.]+)%", mu.group(1))] if mu else []
+    hum = re.search(r"<thead><tr>(.*?)</tr></thead>", ru)
+    huths = re.findall(r"<th[^>]*>(.*?)</th>", hum.group(1)) if hum else []
+    uorder_keys = ['stratChip(o.strategy || rowStrategy(o.code, o.note)',
+                   'title="${esc(tsTip)}"', '${side}', 'esc(o.name || "—")',
+                   '${qtyTxt}', 'won(Math.round(Number(o.price) || 0))', 'unf-cancel']
+    uorder_pos = [ru.find(k) for k in uorder_keys]
+    check("#6757 미체결내역 열 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 주문가 | 취소` (모드 열 없음) · colgroup 7열 합 100%(16·10·8·24·11·18·13%) · 데이터 셀 순서 일치 · 모드 배지 없음 · data-mode 유지 · 빈 행 colspan 7",
+          huths == ["전략", "일시", "구분", "종목", "수량", "주문가", "취소"]
+          and len(uwidths) == 7 and abs(sum(uwidths) - 100.0) < 0.01
+          and uwidths == [16.0, 10.0, 8.0, 24.0, 11.0, 18.0, 13.0]
+          and all(p >= 0 for p in uorder_pos) and uorder_pos == sorted(uorder_pos)
+          and "mode-chip" not in ru and "modeChipShort" not in ru and "modeChipLabel" not in ru
+          and 'data-mode="${esc(md)}"' in ru and 'colspan="7"' in ru,
+          f"ths={huths} widths={uwidths} pos={uorder_pos}")
 
 
 # ---------------------------------------------------------------- 31. #6192·#6197 우측 Y축 십자선 가격(+등락률) 배지
