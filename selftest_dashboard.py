@@ -4741,6 +4741,127 @@ def t_pr5341_nightly_skip_key():
           f"keys={[k for k in ('warning', 'last_bar_date', 'target_date') if k in sst]}")
 
 
+def t_pr7173_manual_minute_all():
+    print("\n[32] #7173 — 수동 자료받기 '전체 종목 분봉 포함'(minute_all) 옵션 · 네이버 분봉 count 3000 상한")
+    sys.path.insert(0, HERE)
+    import data_collector as dc
+    import web_dashboard as wd
+
+    watch = [{"code": "005930", "name": "삼성전자", "market": "KOSPI"}]
+    uni = [{"code": f"00000{i}", "name": f"종목{i}", "market": "KOSPI"} for i in range(1, 6)]
+
+    def _dir(name):
+        d = os.path.join(WORK, "_pr7173", name)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    seen = {"naver_min": [], "kis_min": []}
+
+    def _fchart(code, timeframe="day", count=300, timeout=6.0, include_after=False):
+        if timeframe == "day":
+            return [{"date": "20261229", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10, "t": 1000},
+                    {"date": "20261230", "o": 100, "h": 101, "l": 99, "c": 101, "v": 10, "t": 1010}]
+        seen["naver_min"].append((code, int(count)))
+        return [{"ts": f"20261230090{m}", "o": 100, "h": 101, "l": 99, "c": 100.5 + m, "v": 10}
+                for m in range(5)]
+
+    class _Api:
+        def minute(self, code, hour="", max_rows=400):
+            seen["kis_min"].append(code)
+            return [{"date": "202612300900", "o": 100, "h": 101, "l": 99, "c": 100, "v": 10}]
+
+    def _minute_codes(d):
+        con = dc.connect(dc.cache_db_path(d))
+        try:
+            return sorted(r[0] for r in con.execute("SELECT DISTINCT code FROM bars_minute WHERE tf='1m'").fetchall())
+        finally:
+            con.close()
+
+    orig_fchart, orig_uni = dc.naver_fchart, dc.naver_universe
+    dc.naver_fchart = _fchart
+    dc.naver_universe = lambda *a, **k: list(uni)
+    try:
+        # 1) 기본(옵션 꺼짐) scope=all — 관심종목만 분봉, 시총 상위 300(여기선 5종목)은 일봉만
+        d1 = _dir("all_default")
+        seen["naver_min"].clear(); seen["kis_min"].clear()
+        r1 = dc.collect_once(d1, watch, api_getter=lambda: _Api(), use_public=True, scope="all")
+        check("#7173 기본 scope=all(옵션 꺼짐) — 분봉은 관심종목(005930)만 · 시총 상위 종목 5개는 일봉만(minute_all=False · minute_symbols=1)",
+              r1.get("minute_all") is False and r1.get("minute_symbols") == 1
+              and _minute_codes(d1) == ["005930"] and r1.get("symbols_total") == 6,
+              f"minute_all={r1.get('minute_all')} syms={r1.get('minute_symbols')} minute_codes={_minute_codes(d1)} total={r1.get('symbols_total')}")
+
+        # 2) minute_all=True + scope=all — 관심종목 + 시총 상위 300 전부 분봉 · 한투 분봉은 관심종목만(유량 보호) · 네이버 분봉 count<=3000
+        d2 = _dir("all_minute")
+        seen["naver_min"].clear(); seen["kis_min"].clear()
+        r2 = dc.collect_once(d2, watch, api_getter=lambda: _Api(), use_public=True, scope="all", minute_all=True)
+        codes2 = _minute_codes(d2)
+        check("#7173 scope=all + minute_all=True — 전체 6종목 분봉 수집(minute_all=True · minute_symbols=6) · 한투 분봉은 관심종목만 1회 · 네이버 분봉 6회(관심종목+5종목)",
+              r2.get("minute_all") is True and r2.get("minute_symbols") == 6 and len(codes2) == 6
+              and seen["kis_min"] == ["005930"] and len(seen["naver_min"]) == 6,
+              f"minute_all={r2.get('minute_all')} syms={r2.get('minute_symbols')} codes={len(codes2)} kis={seen['kis_min']} naver={len(seen['naver_min'])}")
+
+        # 3) scope=watchlist + minute_all=True — 옵션은 전 종목일 때만 적용(관심종목만)
+        d3 = _dir("watch_minute_all")
+        seen["naver_min"].clear(); seen["kis_min"].clear()
+        r3 = dc.collect_once(d3, watch, api_getter=lambda: _Api(), use_public=True, scope="watchlist", minute_all=True)
+        check("#7173 scope=watchlist 에 minute_all=True 는 무시 — minute_all=False · 관심종목만 분봉",
+              r3.get("minute_all") is False and r3.get("minute_symbols") == 1 and _minute_codes(d3) == ["005930"],
+              f"minute_all={r3.get('minute_all')} codes={_minute_codes(d3)}")
+    finally:
+        dc.naver_fchart = orig_fchart
+        dc.naver_universe = orig_uni
+
+    # 4) 네이버 fchart 분봉 count 상한 — 5000/4000 을 넘겨도 요청 URL 은 count=3000 (3001+ 403 방지)
+    orig_get = dc.http_get
+    urls = []
+    xml = "<chartdata><item data=\"202612300900|null|null|null|100|10\" /></chartdata>"
+
+    def _fake_get(url, *a, **k):
+        urls.append(url)
+        return xml
+
+    dc.http_get = _fake_get
+    try:
+        dc.naver_fchart("005930", "minute", 5000)
+        dc.naver_fchart("005930", "minute", 4000, include_after=True)
+        dc.naver_fchart("005930", "minute", 2500)
+        dc.naver_fchart("005930", "day", 2500)
+    finally:
+        dc.http_get = orig_get
+    check("#7173 naver_fchart 분봉 count 상한 — 5000·4000 요청은 count=3000 으로 · 2500 은 그대로 · 일봉 count=2500 그대로",
+          "count=3000" in urls[0] and "count=3000" in urls[1] and "count=2500" in urls[2]
+          and "timeframe=day" in urls[3] and "count=2500" in urls[3],
+          " · ".join(u.split("&")[2] + " " + u.split("&")[1] for u in urls))
+
+    # 5) /api/collect_data — minute_all 은 scope=all 일 때만 전달 · 기본은 False
+    class _Svc:
+        def __init__(self):
+            self.kw = None
+
+        def start(self, **kw):
+            self.kw = kw
+            return {"running": True, "last": {}}
+
+    svc = _Svc(); wd.run_collect_data({"collector": svc}, {"scope": "all", "minute_all": True})
+    k1 = dict(svc.kw or {})
+    svc2 = _Svc(); wd.run_collect_data({"collector": svc2}, {"scope": "watchlist", "minute_all": True})
+    k2 = dict(svc2.kw or {})
+    svc3 = _Svc(); wd.run_collect_data({"collector": svc3}, {"scope": "all"})
+    k3 = dict(svc3.kw or {})
+    check("#7173 /api/collect_data — scope=all + minute_all:true 전달 · watchlist 면 False · 옵션 없으면 False",
+          k1.get("minute_all") is True and k2.get("minute_all") is False and k3.get("minute_all") is False,
+          f"all={k1.get('minute_all')} watch={k2.get('minute_all')} none={k3.get('minute_all')}")
+
+    # 6) 화면 배선(정적) — '전체 종목 분봉 포함' 체크박스(기본 꺼짐 · scope=all 일 때만 노출) · 체크 시에만 body.minute_all
+    src = open(DASH, encoding="utf-8").read()
+    check("#7173 화면 배선 — collectMinuteAll 체크박스(기본 꺼짐) · collectMinuteAllRow 는 전 종목일 때만 표시 · scope==='all' && checked 일 때만 minute_all:true 전송",
+          'id="collectMinuteAll"' in src and 'id="collectMinuteAllRow" hidden' in src
+          and 'row.hidden = (sp.value !== "all")' in src
+          and 'if (scope === "all" && $("collectMinuteAll") && $("collectMinuteAll").checked) body.minute_all = true' in src
+          and '.collect-row[hidden]{display:none}' in src)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -4803,6 +4924,7 @@ def main():
         t_pr4273_daily_buy_pid_index_tr(run)
         t_pr5180_bars_cache_stats(run)
         t_pr5341_nightly_skip_key()
+        t_pr7173_manual_minute_all()
     finally:
         dash.terminate()
         mock.terminate()
