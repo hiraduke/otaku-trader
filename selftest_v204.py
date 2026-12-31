@@ -11413,9 +11413,9 @@ def t_ui_rules_6009_6016_ui():
                     {code: "666666", name: "대금큰종목", price: 50000, change_pct: 3.00, trade_value: 5019.8e8},
                 ], note: ""};
                 sfPaintResults();
-                /* #6030·#6031 거래대금 칸에 호버용 「추가」 버튼(.sf-add)이 숨아 있어도 금액은 .sf-tv 만 읽는다 */
+                /* #6030·#6031 거래대금 칸에 호버용 「추가」 버튼(.sf-add)이 숨아 있어도 금액은 .sf-tv 만 읽는다 (#7358 현재가·등락률 분리로 거래대금은 4번째 칸) */
                 const sfCells = [...document.querySelectorAll('#sfResBody tr')].map(tr => {
-                    const c = tr.querySelectorAll('td')[2] || {};
+                    const c = tr.querySelectorAll('td')[3] || {};
                     const v = c.querySelector && c.querySelector('.sf-tv');
                     return (v ? v.textContent : c.textContent) || '';
                 });
@@ -16373,6 +16373,180 @@ def t_sf_row_align_7028_ui():
             pass
 
 
+def t_search_split_sort_chart_7353_ui():
+    print("\n[15-2c] #7353·#7358·#7359 검색 결과 — 현재가·등락률 두 열 분리 · 독립 정렬(빈 값 맨 뒤) · 행·종목명 클릭 차트 전환 · 추가 버튼 분리")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e)
+        return
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120])
+        return
+    ITEMS = [
+        {"code": "059270", "name": "해성에어로보틱스", "price": 71000, "change_pct": -1.25, "trade_value": 5000e8},
+        {"code": "466100", "name": "클로봇", "price": 199400, "change_pct": 2.79, "trade_value": 3100e8},
+        {"code": "257720", "name": "실리콘투", "price": 113700, "change_pct": 8.49, "trade_value": 900e8},
+        {"code": "310210", "name": "보로노이", "price": 31650, "change_pct": 0, "trade_value": 1200e8},
+        {"code": "035720", "name": "카카오", "price": 52600, "change_pct": 8.34, "trade_value": 100e8},
+        {"code": "307950", "name": "현대오토에버", "price": None, "change_pct": None, "trade_value": 50e8},
+    ]
+    NAT = [x["code"] for x in ITEMS]
+    try:
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("() => typeof sfPaintResults === 'function' && typeof selectSymbol === 'function' && typeof watchlist !== 'undefined' && !!watchlist", timeout=25000)
+        time.sleep(1.2)
+        pg.evaluate("sfOpen()")
+        time.sleep(1.0)
+        pg.evaluate("(items) => { SF.res = {items: items, count: items.length, note: ''}; sfPaintResults(); }", ITEMS)
+        time.sleep(0.35)   # TSORT MutationObserver(40ms) 머리 장식·정렬 반영 대기
+
+        SNAP = r"""(() => {
+          const ths = [...document.querySelectorAll('#sfResHead th')];
+          const trs = [...document.querySelectorAll('#sfResBody tr[data-sfcode]')];
+          const numTds = [...document.querySelectorAll('#sfResBody td.num')];
+          const probe = document.createElement('span'); probe.style.display = 'none'; document.body.appendChild(probe);
+          probe.className = 'up'; const upCol = getComputedStyle(probe).color;
+          probe.className = 'down'; const downCol = getComputedStyle(probe).color;
+          probe.className = 'zero'; const zeroCol = getComputedStyle(probe).color;
+          probe.remove();
+          return {
+            thBase: ths.map(t => (t.dataset.sortBase || t.innerText || '').trim()),
+            thBadge: ths.map(t => { const b = t.querySelector('.sort-badge'); return b ? b.textContent.trim() : ''; }),
+            thAria: ths.map(t => t.getAttribute('aria-sort') || ''),
+            thWs: ths.map(t => getComputedStyle(t).whiteSpace),
+            thSortable: ths.map(t => t.classList.contains('sortable-h')),
+            codes: trs.map(tr => tr.dataset.sfcode),
+            cells: trs.map(tr => [...tr.cells].map((td, i) => i === 3 ? ((td.querySelector('.sf-tv') || {}).textContent || '').trim() : td.innerText.trim())),
+            sortVals: trs.map(tr => [tr.cells[1] ? tr.cells[1].dataset.sortValue : '', tr.cells[2] ? tr.cells[2].dataset.sortValue : '']),
+            chgCls: trs.map(tr => (tr.querySelector('.sf-chg') || {}).className || ''),
+            chgCol: trs.map(tr => { const e = tr.querySelector('.sf-chg'); return e ? getComputedStyle(e).color : ''; }),
+            pxCols: trs.map(tr => { const e = tr.querySelector('.sf-price'); return e ? getComputedStyle(e).color : ''; }),
+            numAlign: numTds.slice(0, 4).map(td => getComputedStyle(td).textAlign),
+            numFvn: numTds.slice(0, 4).map(td => getComputedStyle(td).fontVariantNumeric),
+            numWs: numTds.map(td => getComputedStyle(td).whiteSpace),
+            clip: [...document.querySelectorAll('#sfResBody td, #sfResHead th')].filter(td => td.scrollWidth > td.clientWidth + 1).map(td => td.innerText.trim()),
+            rowH: trs.map(tr => Math.round(tr.getBoundingClientRect().height)),
+            cursor: trs.length ? getComputedStyle(trs[0]).cursor : '',
+            upCol: upCol, downCol: downCol, zeroCol: zeroCol,
+          };
+        })()"""
+        a = pg.evaluate(SNAP)
+        ok_head = (a["thBase"] == ["종목 · 거래대금 많은 순", "현재가", "등락률", "거래대금"]
+                   and len(a["thBase"]) == 4 and all(a["thSortable"]) and all(w == "nowrap" for w in a["thWs"]))
+        ok_rows = (a["codes"] == NAT and len(a["cells"]) == 6
+                   and a["cells"][0] == ["해성에어로보틱스", "71,000", "-1.25%", "5,000억"]
+                   and a["cells"][4] == ["카카오", "52,600", "+8.34%", "100억"]
+                   and a["cells"][5] == ["현대오토에버", "", "", "50억"])
+        ok_cls = (a["chgCls"][0] == "sf-chg down" and a["chgCls"][1] == "sf-chg up" and a["chgCls"][3] == "sf-chg zero"
+                  and a["chgCol"][1] == a["upCol"] and a["chgCol"][0] == a["downCol"] and a["chgCol"][3] == a["zeroCol"])
+        ok_css = (all(x == "right" for x in a["numAlign"]) and any("tabular-nums" in x for x in a["numFvn"])
+                  and all(x == "nowrap" for x in a["numWs"]) and a["clip"] == [] and a["cursor"] == "pointer"
+                  and all(h <= 34 for h in a["rowH"]))
+        ok_vals = (a["sortVals"][0] == ["71000", "-1.25"] and a["sortVals"][3] == ["31650", "0"]
+                   and a["sortVals"][4] == ["52600", "8.34"] and a["sortVals"][5] == ["", ""])
+        check("#7358·#7359 실화면(1440×900) — 검색 결과 4열(종목 · 현재가 · 등락률 · 거래대금) · 숫자 칸 우측 정렬·tabular-nums·nowrap·잘림 0 · 등락률 + 빨강 / - 파랑 / 0 기본 · 빈 값 빈 칸 · 1줄 유지·행 커서 pointer",
+              bool(ok_head and ok_rows and ok_cls and ok_css and ok_vals),
+              str({"thBase": a["thBase"], "cells": a["cells"], "chgCls": a["chgCls"], "clip": a["clip"],
+                   "numAlign": a["numAlign"], "numFvn": a["numFvn"], "rowH": a["rowH"], "sortVals": a["sortVals"]})[:420])
+
+        def snap():
+            time.sleep(0.18)
+            return pg.evaluate(SNAP)
+        # 1) 등락률 열 독립 정렬: 오름 → 내림 → 해제 (빈 값은 양방향 모두 맨 뒤)
+        pg.click('#sfResHead th[data-sort-col="2"]')
+        s1 = snap()
+        ok_asc = (s1["codes"] == ["059270", "310210", "466100", "035720", "257720", "307950"]
+                  and s1["thBadge"][2] == "①▲" and s1["thAria"][2] == "ascending" and s1["thBadge"][1] == "")
+        pg.click('#sfResHead th[data-sort-col="2"]')
+        s2 = snap()
+        ok_desc = (s2["codes"] == ["257720", "035720", "466100", "310210", "059270", "307950"]
+                   and s2["thBadge"][2] == "①▼" and s2["thAria"][2] == "descending")
+        check("#7359 실화면 — 「등락률」 머리 클릭 한 번 오름차순(-1.25 → 0 → 2.79 → 8.34 → 8.49) · 두 번 내림차순(8.49 → … → -1.25) · 빈 값은 오름·내림 모두 맨 뒤 · ①▲/①▼ 배지·aria-sort",
+              bool(ok_asc and ok_desc), str({"asc": s1["codes"], "desc": s2["codes"], "b": s2["thBadge"]})[:300])
+        pg.click('#sfResHead th[data-sort-col="2"]')
+        s3 = snap()
+        check("#7359 등락률 정렬 해제(세 번째 클릭) — 저장된 거래대금 많은 순 원래 순서로 복귀 · 배지 제거",
+              s3["codes"] == NAT and s3["thBadge"][2] == "" and s3["thAria"][2] == "", str(s3["codes"])[:200])
+        # 2) 현재가 열 독립 정렬: 오름 → 내림
+        pg.click('#sfResHead th[data-sort-col="1"]')
+        s4 = snap()
+        ok_px_asc = (s4["codes"] == ["310210", "035720", "059270", "257720", "466100", "307950"]
+                     and s4["thBadge"][1] == "①▲")
+        pg.click('#sfResHead th[data-sort-col="1"]')
+        s5 = snap()
+        ok_px_desc = (s5["codes"] == ["466100", "257720", "059270", "035720", "310210", "307950"]
+                      and s5["thBadge"][1] == "①▼" and s5["thBadge"][2] == "")
+        check("#7358 실화면 — 「현재가」 머리 클릭으로 현재가 숫자 기준 독립 정렬(오름 31,650 → 199,400 · 내림 역순 · 빈 값 맨 뒤) · 등락률 열은 건드리지 않음",
+              bool(ok_px_asc and ok_px_desc), str({"asc": s4["codes"], "desc": s5["codes"]})[:300])
+        # 3) 다중 우선순위 규칙 — 현재가 내림 상태에서 등락률을 누르면 2순위(②▲)
+        pg.click('#sfResHead th[data-sort-col="2"]')
+        s6 = snap()
+        ok_multi = (s6["thBadge"][1] == "①▼" and s6["thBadge"][2] == "②▲"
+                    and s6["codes"] == ["466100", "257720", "059270", "035720", "310210", "307950"])
+        pg.click('#sfResHead th[data-sort-col="1"]')   # 1순위 해제 → 2순위가 1순위로
+        s7 = snap()
+        ok_multi2 = (s7["thBadge"][1] == "" and s7["thBadge"][2] == "①▲"
+                     and s7["codes"] == ["059270", "310210", "466100", "035720", "257720", "307950"])
+        check("#7359 다중 정렬 규칙 유지 — 현재가①▼ + 등락률②▲ 두 열 동시 정렬 · 1순위 해제 시 두 번째 열이 ①▲ 로 재번호",
+              bool(ok_multi and ok_multi2), str({"multi": s6["thBadge"], "after": s7["thBadge"], "codes": s7["codes"]})[:300])
+        # 정렬 비우기
+        pg.click('#sfResHead th[data-sort-col="2"]'); time.sleep(0.1)
+        pg.click('#sfResHead th[data-sort-col="2"]'); s8 = snap()
+
+        # 4) 행·종목명 클릭 → 메인 차트 전환 (기존 selectSymbol 재사용) · 「추가」 버튼은 차트 전환과 분리
+        before = pg.evaluate("({sym: CH.symbol, chs: document.getElementById('chSym').innerText.trim(), open: !!SF.open})")
+        pg.click('#sfResBody tr[data-sfcode="466100"] .sf-name')
+        pg.wait_for_function("CH.symbol === '466100' && !!CH.data", timeout=15000)
+        time.sleep(0.5)
+        c1 = pg.evaluate("({sym: CH.symbol, ord: ORD.code, ordInput: document.getElementById('ordCode').value, chs: document.getElementById('chSym').innerText.trim(), open: !!SF.open, meta: document.getElementById('chMeta').innerText.trim()})")
+        check("#7353 실화면 — 검색 결과 종목명 클릭 → 메인 차트가 그 종목(466100)으로 전환(selectSymbol 재사용) · 주문칸 종목코드 동기화·차트 머리글 바뀜·검색 패널은 열린 채 유지",
+              c1["sym"] == "466100" and c1["ord"] == "466100" and c1["ordInput"] == "466100"
+              and c1["chs"] != before["chs"] and c1["open"], str({"before": before, "after": c1})[:360])
+        # 다른 행의 등락률 칸(숫자) 클릭도 행 클릭으로 차트 전환
+        pg.click('#sfResBody tr[data-sfcode="257720"] td.sf-ratecell')
+        pg.wait_for_function("CH.symbol === '257720' && !!CH.data", timeout=15000)
+        c2 = pg.evaluate("({sym: CH.symbol, ordInput: document.getElementById('ordCode').value})")
+        check("#7353 실화면 — 행 안의 다른 칸(등락률) 클릭도 같은 행 종목(257720)으로 메인 차트 전환",
+              c2["sym"] == "257720" and c2["ordInput"] == "257720", str(c2)[:200])
+        # 「추가」 버튼은 차트 전환과 분리 — sfAddStock 만 불리고 차트 종목은 그대로
+        pg.evaluate("window.__origAdd = sfAddStock; window.__added = ''; sfAddStock = (c) => { window.__added = c; };")
+        pg.hover('#sfResBody tr[data-sfcode="035720"]')
+        time.sleep(0.2)
+        pg.click('#sfResBody tr[data-sfcode="035720"] .sf-add')
+        time.sleep(0.25)
+        c3 = pg.evaluate("({added: window.__added, sym: CH.symbol, ordInput: document.getElementById('ordCode').value})")
+        pg.evaluate("sfAddStock = window.__origAdd;")
+        check("#7353 실화면 — 「추가」 버튼 클릭은 관심종목 추가(sfAddStock)만 실행 · 메인 차트 종목(257720)은 바뀌지 않음(차트 전환과 분리)",
+              c3["added"] == "035720" and c3["sym"] == "257720" and c3["ordInput"] == "257720", str(c3)[:200])
+
+        check("#7353·#7358·#7359 검색 결과 화면 점검 중 페이지 오류 0건", not errs, str(errs[:3])[:200])
+        pg.evaluate("SF.res = null; sfPaintResults(); sfClose();")
+        try:
+            pg.close()
+        except Exception:
+            pass
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#7353·#7358·#7359 Playwright 검색 결과 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            browser.close()
+        except Exception:
+            pass
+        try:
+            p.stop()
+        except Exception:
+            pass
+
+
 def t_fill_sound_6137_ui():
     print("\n[15-k] #6137 체결음(Web Audio) — 매수 2음 상승 · 수익 매도 3음 상승 · 손실 매도 2음 하강 · 중립 폴백 · 음소거 · 볼륨 슬라이더 · 미리듣기 버튼")
     try:
@@ -16996,6 +17170,7 @@ def main():
         t_sf_eok_7006_ui()
         t_sf_row_align_7028_ui()
         t_strat_plain_cols_7275_ui()
+        t_search_split_sort_chart_7353_ui()
         t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()
