@@ -16877,6 +16877,107 @@ def t_strat_plain_cols_7275_ui():
             pass
 
 
+def t_watchlist_upper_crown_7356_ui():
+    print("\n[15c-2] #7356 관심종목 상한가 — '상한' 글자 대신 인라인 황금색 크라운 SVG (title·aria-label '상한가' · 상한 텍스트 미노출)")
+    src = open(DASH, encoding="utf-8").read()
+    check("#7356 정적 — limitUpBadge·DOM 갱신 경로 모두 인라인 SVG 크라운(LIMIT_UP_CROWN_SVG) 사용 · '>상한<' 텍스트 제거 · isLimitUp(29.5%) 조건 유지",
+          "const LIMIT_UP_CROWN_SVG = `<svg class=\"lim-up-crown\"" in src
+          and 'viewBox="0 0 24 24"' in src and 'role="img"' in src and 'aria-label="상한가"' in src
+          and 'fill="#fbbf24"' in src and 'stroke="#f59e0b"' in src
+          and '<span class="lim-up${big ? " big" : ""}" title="상한가">${LIMIT_UP_CROWN_SVG}</span>' in src
+          and 'sp.title = "상한가"; sp.innerHTML = LIMIT_UP_CROWN_SVG;' in src
+          and '>상한</span>' not in src and 'sp.textContent = "상한"' not in src
+          and 'const LIMIT_UP_PCT = 29.5;' in src
+          and 'function isLimitUp(chg){' in src,
+          "")
+    check("#7356 정적 CSS — 크라운 SVG 13px(빅 14px) · 박스 배경/테두리 제거 · 관심종목 행 종목명 옆 인라인 정렬",
+          '.lim-up .lim-up-crown{display:block;width:13px;height:13px}' in src
+          and '.lim-up.big .lim-up-crown{width:14px;height:14px}' in src
+          and '#leftList .lrow .l-name b .lim-up{display:inline-block;vertical-align:middle;' in src
+          and '.lim-up{padding:0;border:0;border-radius:0;background:none;' in src,
+          "")
+    from playwright.sync_api import sync_playwright
+    p = b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch(args=["--no-sandbox"])
+        pg = b.new_page(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("() => typeof watchlist !== 'undefined' && !!(watchlist && watchlist.symbols && watchlist.symbols.length)", timeout=25000)
+        time.sleep(0.4)
+        res = pg.evaluate(r"""(() => {
+            const oState = state, oWl = watchlist, oLQ = LQ.data;
+            const s = JSON.parse(JSON.stringify(oState || {}));
+            s.plan = {qualified: [], excluded: []}; s.positions = [];
+            state = s;
+            watchlist = {ok: true, ws_slots: 40, ws_used: 2, symbols: [
+                {code: "042000", name: "상승종목", market: "KOSPI", strategy: "swing", pin: true, source: "manual"},
+                {code: "000660", name: "보통종목", market: "KOSPI", strategy: "swing", pin: true, source: "manual"}]};
+            LQ.data = {"042000": {price: 12345, change_pct: 29.9, tr_value: 5e10},
+                       "000660": {price: 10000, change_pct: 2.4, tr_value: 3e10}};
+            renderLeft();
+            const rowUp = document.querySelector('#leftList .lrow[data-code="042000"]');
+            const rowNo = document.querySelector('#leftList .lrow[data-code="000660"]');
+            const badge = rowUp ? rowUp.querySelector('.l-name .lim-up') : null;
+            const svg = badge ? badge.querySelector('svg') : null;
+            const path = svg ? svg.querySelector('path') : null;
+            const sr = svg ? svg.getBoundingClientRect() : null;
+            const rr = rowUp ? rowUp.getBoundingClientRect() : null;
+            const out = {
+                badge: !!badge, svg: !!svg,
+                title: badge ? badge.getAttribute('title') : null,
+                role: svg ? svg.getAttribute('role') : null,
+                aria: svg ? svg.getAttribute('aria-label') : null,
+                fill: path ? getComputedStyle(path).fill : null,
+                stroke: path ? getComputedStyle(path).stroke : null,
+                w: sr ? Math.round(sr.width) : 0, h: sr ? Math.round(sr.height) : 0,
+                inRow: !!(sr && rr && sr.left >= rr.left && sr.right <= rr.right && sr.top >= rr.top && sr.bottom <= rr.bottom),
+                limText: badge ? badge.innerText.trim() : null,
+                nmText: rowUp ? rowUp.querySelector('.l-nm').innerText.trim() : null,
+                normalLim: rowNo ? rowNo.querySelectorAll('.lim-up').length : -1,
+                html: badge ? badge.innerHTML.slice(0, 80) : "",
+            };
+            // DOM 유지 갱신 경로 — 서명(sig)은 그대로라 기존 행에 .lim-up 이 새로 생긴다
+            LQ.data["000660"] = {price: 10000, change_pct: 29.9, tr_value: 3e10};
+            renderLeft();
+            const rowDyn = document.querySelector('#leftList .lrow[data-code="000660"]');
+            const bd2 = rowDyn ? rowDyn.querySelector('.l-name .lim-up') : null;
+            out.dynSvg = !!(bd2 && bd2.querySelector('svg[aria-label="상한가"]'));
+            out.dynTitle = bd2 ? bd2.getAttribute('title') : null;
+            out.dynText = bd2 ? bd2.innerText.trim() : null;
+            state = oState; watchlist = oWl; LQ.data = oLQ; renderLeft();
+            return out;
+        })()""")
+        check("#7356 실화면 — 상한가(29.9%) 종목 행에 황금색(#fbbf24/#f59e0b) 크라운 SVG 노출 · title='상한가' · svg role='img' aria-label='상한가' · 13px · 행 안에 정렬 · '상한' 글자 미노출",
+              res["badge"] is True and res["svg"] is True and res["title"] == "상한가"
+              and res["role"] == "img" and res["aria"] == "상한가"
+              and res["fill"] == "rgb(251, 191, 36)" and res["stroke"] == "rgb(245, 158, 11)"
+              and res["w"] == 13 and res["h"] == 13 and res["inRow"] is True
+              and res["limText"] == "" and "상한" not in (res["nmText"] or "")
+              and res["normalLim"] == 0,
+              str(res)[:400])
+        check("#7356 실화면 — 보통 종목(2.4%)은 배지 없음 · 3초 갱신과 같은 DOM 유지 경로에서도 크라운 SVG·title='상한가'·상한 텍스트 미노출",
+              res["normalLim"] == 0 and res["dynSvg"] is True and res["dynTitle"] == "상한가" and res["dynText"] == "",
+              str({k: res.get(k) for k in ("normalLim", "dynSvg", "dynTitle", "dynText")})[:240])
+        check("#7356 Playwright 페이지 오류 0건", not errors, str(errors[:2])[:160])
+        pg.close()
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#7356 Playwright 관심종목 크라운 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception:
+            pass
+        try:
+            if p: p.stop()
+        except Exception:
+            pass
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -16931,6 +17032,7 @@ def main():
         t_pr30_eztp_preset_menu_ui()
         t_owner_feedback_1223_ui()
         t_watchlist_unified_5360_ui()
+        t_watchlist_upper_crown_7356_ui()
         t_chart_ind_lines_971_975_ui()
         t_chart_ind_style_6416_ui()
         t_sf_modal_6602_ui()
