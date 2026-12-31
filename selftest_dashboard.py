@@ -808,6 +808,34 @@ def t12_전략별():
         check("#6456~#6460 버킷 symbols = 매도 체결 종목 목록(건수 합 = trades · 손익 합 ≈ pnl · 건수 많은 순 · 이름 있음)",
               bool(B) and any((b_.get("trades") or 0) > 0 for b_ in B) and not sym_bad,
               str(sym_bad[:3]) or str([(x.get("key"), [(s.get("name"), s.get("trades")) for s in (x.get("symbols") or [])][:2]) for x in B[-3:]])[:200])
+        # #6592: 행 클릭 아코디언 — 버킷마다 종목별 상세(symbols_detail)가 행 합계와 같은 기준으로 집계된다
+        det_bad = []
+        cap = allp.get("base_capital") or 1
+        for b_ in B:
+            dt_ = b_.get("symbols_detail")
+            if not isinstance(dt_, list):
+                det_bad.append((b_.get("key"), "no list")); continue
+            if [x.get("code") for x in dt_] != [x.get("code") for x in (b_.get("symbols") or [])]:
+                det_bad.append((b_.get("key"), "order"))
+            if sum(int(x.get("trades") or 0) for x in dt_) != int(b_.get("trades") or 0):
+                det_bad.append((b_.get("key"), "trades"))
+            if abs(sum(x.get("pnl") or 0 for x in dt_) - (b_.get("pnl") or 0)) > len(dt_):
+                det_bad.append((b_.get("key"), "pnl"))
+            if abs(sum(x.get("pnl_swing") or 0 for x in dt_) - (b_.get("pnl_swing") or 0)) > len(dt_):
+                det_bad.append((b_.get("key"), "swing"))
+            if abs(sum(x.get("pnl_scalp") or 0 for x in dt_) - (b_.get("pnl_scalp") or 0)) > len(dt_):
+                det_bad.append((b_.get("key"), "scalp"))
+            for x in dt_:
+                if not x.get("name") or not x.get("code"):
+                    det_bad.append((b_.get("key"), "name"))
+                if abs((x.get("pnl_swing") or 0) + (x.get("pnl_scalp") or 0) - (x.get("pnl") or 0)) > 1:
+                    det_bad.append((b_.get("key"), "split", x.get("name")))
+                if abs((x.get("return_pct") or 0) - round((x.get("pnl") or 0) / cap * 100, 2)) > 0.011:
+                    det_bad.append((b_.get("key"), "ret", x.get("name")))
+        check("#6592 버킷 symbols_detail = 종목별 상세(건수·스윙·단타·총 손익 합 = 행 합계 · 수익률 = 손익/기준자금 · symbols 와 같은 순서)",
+              bool(B) and any((b_.get("trades") or 0) > 0 for b_ in B) and not det_bad
+              and any((x.get("pnl_swing") or x.get("pnl_scalp")) for b_ in B for x in (b_.get("symbols_detail") or [])),
+              str(det_bad[:3]) or str([(x.get("key"), [(s.get("name"), s.get("trades"), s.get("pnl_swing"), s.get("pnl_scalp"), s.get("pnl")) for s in (x.get("symbols_detail") or [])][:2]) for x in B[-2:]])[:240])
         check("버킷별 스윙 합 = 스윙 총수익",
               sum(b["pnl_swing"] for b in B) == round(bs["swing"]["pnl_total"]),
               f"{sum(b['pnl_swing'] for b in B)} vs {bs['swing']['pnl_total']}")

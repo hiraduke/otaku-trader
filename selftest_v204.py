@@ -6377,6 +6377,107 @@ def t_ux_upgrade():
               and dl["rows"][2][1]["t"] == "-" and dl["rows"][2][2]["t"] == "0건"
               and dl["clip"] == [] and dl["overflowX"] <= 1 and "매수" in dl["tradeThTip"],
               str(dl)[:420])
+        # --- #6592 일자별 표 행 클릭 아코디언 — 펼치면 행 바로 뒤(다음 행과 사이)에 종목별 상세, 다시 클릭하면 접힘
+        ax = pg.evaluate(r"""(() => {
+            const det = (code, name, trades, sw, sc, pnl, ret) => ({code, name, trades, pnl_swing: sw, pnl_scalp: sc, pnl, return_pct: ret});
+            const fake = {base_capital: 10000000, buckets: [
+              {key: '2026-12-28', label: '12-28', trades: 0, pnl: 0, return_pct: 0, pnl_swing: 0, pnl_scalp: 0, symbols: [], symbols_detail: []},
+              {key: '2026-12-29', label: '12-29', trades: 8, pnl: -41752, return_pct: -0.42, pnl_swing: -41752, pnl_scalp: 0,
+               symbols: [{code:'059270', name:'해성에어로보틱스', trades:8, pnl:-41752}],
+               symbols_detail: [det('059270', '해성에어로보틱스', 8, -41752, 0, -41752, -0.42)]},
+              {key: '2026-12-30', label: '12-30', trades: 16, pnl: 51548, return_pct: 0.52, pnl_swing: 51548, pnl_scalp: 0,
+               symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:11548},
+                         {code:'466100', name:'클로봇', trades:2, pnl:8000}],
+               symbols_detail: [det('005930', '삼성전자', 4, 20000, 0, 20000, 0.20), det('053800', '안랩', 3, 11548, 0, 11548, 0.12),
+                                det('466100', '클로봇', 2, 8000, 0, 8000, 0.08)]}
+            ]};
+            const host = document.getElementById('retList');
+            if (BUCKET_OPEN.retList) BUCKET_OPEN.retList.clear();
+            const snap = () => {
+              const tb = host.querySelector('#retTable');
+              const all = [...tb.querySelectorAll('tbody tr')];
+              const mains = all.filter(tr => tr.classList.contains('ret-tr'));
+              const dets = all.filter(tr => tr.classList.contains('ret-det'));
+              return {tb, all, mains, dets,
+                seq: all.map(tr => tr.classList.contains('ret-det') ? 'd' : 'm').join(''),
+                vis: dets.filter(tr => !tr.hidden && tr.offsetParent !== null).length,
+                exp: mains.map(tr => tr.getAttribute('aria-expanded') || '-'),
+                ics: mains.map(tr => (tr.querySelector('.xp-ic') || {}).textContent || ''),
+                xp: mains.map(tr => tr.classList.contains('xp-row'))};
+            };
+            paintBucketList('retList', 'retListHead', 'daily', fake);
+            let s = snap();
+            const ths = [...s.tb.querySelectorAll('thead th')];
+            const thPad = parseFloat(getComputedStyle(ths[2]).paddingRight) + parseFloat(getComputedStyle(ths[3]).paddingLeft);
+            const tds0 = s.mains[0].querySelectorAll('td');
+            const r3 = document.createRange(); r3.selectNodeContents(tds0[2]);
+            const r4 = document.createRange(); r4.selectNodeContents(tds0[3]);
+            const textGap = Math.round(r4.getBoundingClientRect().left - r3.getBoundingClientRect().right);
+            const collapsed = {seq: s.seq, vis: s.vis, exp: s.exp, ics: s.ics, xp: s.xp, detHidden: s.dets.every(tr => tr.hidden),
+                              thPad, textGap,
+                              clip0: [...s.tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).length,
+                              overflow0: host.scrollWidth - host.clientWidth};
+            // 1) 첫 행(12-30) 클릭 → 펼침: 상세 3행이 첫 행 바로 뒤·다음 행(12-29) 앞에 끼워진다
+            s.mains[0].click();
+            s = snap();
+            const xk0 = s.mains[0].dataset.xk;
+            const dTr = [...s.tb.querySelectorAll('tbody tr.ret-det')].filter(tr => tr.dataset.xk === xk0);
+            const dCells = dTr.map(tr => [...tr.querySelectorAll('td')].map(td => ({t: td.innerText.trim(), a: getComputedStyle(td).textAlign, bg: getComputedStyle(td).backgroundColor})));
+            const mainBg = getComputedStyle(s.mains[0].querySelector('td')).backgroundColor;
+            const nextMainIdx = s.all.findIndex(tr => tr === s.mains[1]);
+            const firstDetIdx = s.all.findIndex(tr => tr === dTr[0]);
+            const open1 = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], xpOpen: s.mains[0].classList.contains('xp-open'),
+                           dCells, mainBg, nextMainIdx, firstDetIdx, nDet: dTr.length, dVis: dTr.every(tr => !tr.hidden),
+                           dNextLabel: (s.all[nextMainIdx - 1] || {}).className || '',
+                           clip1: [...s.tb.querySelectorAll('td,th')].filter(c => c.scrollWidth > c.clientWidth + 1).length,
+                           overflow1: host.scrollWidth - host.clientWidth};
+            // 2) 같은 행 다시 클릭 → 접힘
+            s.mains[0].click();
+            s = snap();
+            const closed = {seq: s.seq, vis: s.vis, exp: s.exp[0], ic: s.ics[0], detHidden: s.dets.every(tr => tr.hidden)};
+            // 3) 키보드 Enter 펼침 · Space 접힘
+            s.mains[0].dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            const kb1 = snap(); const kbOpen = {vis: kb1.vis, exp: kb1.exp[0]};
+            kb1.mains[0].dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true}));
+            const kb2 = snap(); const kbClose = {vis: kb2.vis, exp: kb2.exp[0]};
+            // 4) 두 행을 동시에 펼치고 첫 행만 닫아도 둘째 행은 유지
+            kb2.mains[0].click(); kb2.mains[1].click();
+            const both = snap();
+            both.mains[0].click();
+            const afterClose0 = snap();
+            // 5) 자동 새로고침 재렌더에도 펼침(12-29) 유지
+            paintBucketList('retList', 'retListHead', 'daily', fake);
+            const re = snap();
+            const persist = {vis: re.vis, exp: re.exp, xpOpen: re.mains.map(tr => tr.classList.contains('xp-open'))};
+            // 6) 0건 행(12-28)은 펼침 불가
+            const zeroRow = {xp: re.xp[2], aria: re.exp[2], xk: re.mains[2].dataset.xk || ''};
+            if (BUCKET_OPEN.retList) BUCKET_OPEN.retList.clear();
+            paintBucketList('retList', 'retListHead', RET.period, RET.data || {buckets: []});
+            return {collapsed, open1, closed, kbOpen, kbClose, bothVis: both.vis, bothExp: both.exp,
+                    afterVis: afterClose0.vis, afterExp: afterClose0.exp, persist, zeroRow};
+        })()""")
+        oc = ax["open1"]["dCells"]
+        check("#6592 일자별 표 행 클릭 아코디언 — 첫 클릭 시 종목별 상세가 다음 행과 사이에 · 재클릭 접힘 · Enter/Space · 여러 행 독립 · 재렌더 유지 · 0건 행 제외 · 열 사이 여백",
+              ax["collapsed"]["seq"] == "mdddmdm" and ax["collapsed"]["vis"] == 0
+              and ax["collapsed"]["xp"] == [True, True, False] and ax["collapsed"]["ics"] == ["▸", "▸", ""]
+              and ax["collapsed"]["exp"] == ["false", "false", "-"] and ax["collapsed"]["detHidden"]
+              and ax["collapsed"]["clip0"] == 0 and ax["collapsed"]["overflow0"] <= 1
+              and ax["collapsed"]["thPad"] >= 14 and ax["collapsed"]["textGap"] >= 12
+              and ax["open1"]["vis"] == 3 and ax["open1"]["exp"] == "true" and ax["open1"]["ic"] == "▾" and ax["open1"]["xpOpen"]
+              and ax["open1"]["nDet"] == 3 and ax["open1"]["dVis"] and ax["open1"]["firstDetIdx"] == 1
+              and ax["open1"]["nextMainIdx"] == 4 and ax["open1"]["dNextLabel"].find("ret-det") >= 0
+              and len(oc) == 3 and [c["t"] for c in oc[0]] == ["", "삼성전자", "4건", "+20,000원", "0원", "+20,000원", "+0.20%"]
+              and [c["a"] for c in oc[0]] == ["left", "left", "right", "right", "right", "right", "right"]
+              and [c["t"] for c in oc[1]] == ["", "안랩", "3건", "+11,548원", "0원", "+11,548원", "+0.12%"]
+              and oc[0][1]["bg"] == "rgb(10, 14, 19)" and oc[0][1]["bg"] != ax["open1"]["mainBg"]
+              and ax["open1"]["clip1"] == 0 and ax["open1"]["overflow1"] <= 1
+              and ax["closed"]["vis"] == 0 and ax["closed"]["exp"] == "false" and ax["closed"]["ic"] == "▸" and ax["closed"]["detHidden"]
+              and ax["kbOpen"] == {"vis": 3, "exp": "true"} and ax["kbClose"] == {"vis": 0, "exp": "false"}
+              and ax["bothVis"] == 4 and ax["bothExp"] == ["true", "true", "-"]
+              and ax["afterVis"] == 1 and ax["afterExp"] == ["false", "true", "-"]
+              and ax["persist"] == {"vis": 1, "exp": ["false", "true", "-"], "xpOpen": [False, True, False]}
+              and ax["zeroRow"]["xp"] is False and ax["zeroRow"]["aria"] == "-" and ax["zeroRow"]["xk"] == "",
+              str(ax)[:600])
         # --- #6835·#6836·#6839 차트 우측 가격축 라벨 — 설정 고정 예정가(+7·+12·+18·+25% 익절 · -4.2% 손절) 제거 · 활성 전략·AI·수동의 매수·매도 타점/예정선만 출처 약칭 · 전략 필터 연동 · 충돌 세로 오프셋 · 이평 끝값 제거 · #2469 상단 WS 상태 칸
         glb = pg.evaluate(r"""(() => {
             const orig = CH.data, oo = CH.opts, os = CH.strats;
