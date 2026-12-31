@@ -2535,11 +2535,12 @@ def t_stock_finder_search():
           and 'e.setAttribute("aria-expanded", SF.open ? "true" : "false");' in src
           and 'sfSyncEdgeToggle();' in src and 'window.addEventListener("load", sfPlacePanel);' in src
           and 'if ($("sfClose")) $("sfClose").onclick = sfClose;' not in src, "")
-    check("#6030·#6031 결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 · 등락률 / 거래대금 3열(추가 열 삭제) · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
-          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가 · 등락률", "거래대금"))
-          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th>' in fin
-          and '<th class="num">추가</th>' not in fin and fin.count('<th class="num">') == 2 and fin.count('<th>') == 1
-          and 'colspan="3" class="sf-empty"' in src
+    check("#6030·#6031·#7358 결과 표 열 — 종목 · 거래대금 많은 순 / 현재가 / 등락률 / 거래대금 4열(#7358 통합 열 분리 · 추가 열 삭제) · 작은 캔들 차트 없음(canvas 0) · 결과 전 머리·빈 줄 안내 숨김",
+          all((">" + h + "<") in fin for h in ("종목 · 거래대금 많은 순", "현재가", "등락률", "거래대금"))
+          and '<th>종목 · 거래대금 많은 순</th><th class="num">현재가</th><th class="num">등락률</th><th class="num">거래대금</th>' in fin
+          and '현재가 · 등락률' not in fin
+          and '<th class="num">추가</th>' not in fin and fin.count('<th class="num">') == 3 and fin.count('<th>') == 1
+          and 'colspan="4" class="sf-empty"' in src
           and "<canvas" not in fin and "캔들" not in fin
           and 'id="sfResWrap" hidden' in fin and '<thead id="sfResHead" hidden>' in fin
           and "「지금 찾기」를 누르면" not in src, "")
@@ -2581,18 +2582,37 @@ def t_stock_finder_search():
           'id="sfNote"' not in fin and "sf-note" not in src
           and 'title="${lbl} 관심종목에 추가"' in src and 'title="이미 ${lbl} 관심종목에 있습니다"' in src
           and "자동매매 시작·전략 활성화·주문은 하지 않습니다" not in src, "")
-    check("#5991·#5993·#5995·#6016 결과 행 — 좌측 관심종목 기준: 표 헤더(th) 가운데 정렬 · 종목명 좌측 1줄(종목코드 제거) · 현재가·등락률 1줄 통합 우측 · 거래대금 우측 tabular-nums · 반올림 정수 억 천 단위 콤마(5019.8억 → 5,020억) · 시장 배지 제거",
+    check("#5991·#5993·#5995·#6016·#7358 결과 행 — 좌측 관심종목 기준: 표 헤더(th) 가운데 정렬 · 종목명 좌측 1줄(종목코드 제거) · 현재가·등락률 각각 우측 숫자 칸 분리(#7358) · 거래대금 우측 tabular-nums · 반올림 정수 억 천 단위 콤마(5019.8억 → 5,020억) · 시장 배지 제거",
           'table.sf-res th{color:var(--muted);font-weight:500;font-size:11px;padding:6px 6px;border-bottom:1px solid var(--line2);text-align:center}' in src
           and 'table.sf-res th.num{text-align:center;font-variant-numeric:tabular-nums}' in src
           and 'table.sf-res td{text-align:left}' in src
           and 'table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}' in src
           and '<td class="txt"><div class="sf-name">${esc(it.name || it.code)}</div></td>' in src
           and 'sf-code' not in src
-          and '<td class="num sf-pricecell"><span class="sf-price">${priceTxt}</span><span class="sf-chg ${cls}">${chgt}</span></td>' in src
-          and 'const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");' in src
+          and '<td class="num sf-pxcell" data-sort-value="${pxOk ? px : ""}"><span class="sf-price">${priceTxt}</span></td>' in src
+          and '<td class="num sf-ratecell" data-sort-value="${chgOk ? chg : ""}"><span class="sf-chg ${cls}">${chgt}</span></td>' in src
+          and 'sf-pricecell' not in src
+          and 'const priceTxt = pxOk ? px.toLocaleString("ko-KR") : "";' in src
           and 'if (a >= 1e8) return Math.round(n / 1e8).toLocaleString("ko-KR") + "억";' in src
           and 'toFixed(1) + "억"' not in src
           and 'marketBadge(it.market' not in src[src.index("function sfPaintResults("):src.index("async function sfRun(")], "")
+    check("#7353·#7358·#7359 검색 결과 — 현재가/등락률 두 열 독립 정렬(숫자 data-sort-value · 빈 값 맨 뒤 · 헤더 nowrap) · 행·종목명 클릭 시 메인 차트 전환(selectSymbol 재사용) · 「추가」 버튼은 차트 전환과 분리",
+          'table.sf-res th:nth-child(2),table.sf-res td:nth-child(2){width:22%}' in src
+          and 'table.sf-res th:nth-child(3),table.sf-res td:nth-child(3){width:20%}' in src
+          and 'table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:27%}' in src
+          and 'table.sf-res th{white-space:nowrap}' in src
+          and 'table.sf-res td.sf-pxcell,table.sf-res td.sf-ratecell,table.sf-res td.sf-tvcell{text-overflow:clip}' in src
+          and '.sf-chg{white-space:nowrap;font-variant-numeric:tabular-nums}' in src
+          and 'table.sf-res tbody tr[data-sfcode]{cursor:pointer}' in src
+          and 'if (ea !== eb) return ea ? 1 : -1;   /* #7359 빈 값은 오름·내림 모두 맨 뒤 */' in src
+          and 'const ea = (va === "" || va === "—"), eb = (vb === "" || vb === "—");' in src
+          and 'const cls = !chgOk ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));' in src
+          and 'const px = it.price == null || it.price === "" ? NaN : Number(it.price);' in src
+          and 'const chg = it.change_pct == null || it.change_pct === "" ? NaN : Number(it.change_pct);' in src
+          and 'if (b3){ if (!b3.disabled) sfAddStock(b3.dataset.sfadd); return; }   /* #7353 추가 버튼은 차트 전환과 분리 */' in src
+          and 'const tr = ev.target.closest("tr[data-sfcode]");' in src
+          and 'if (tr && tr.dataset.sfcode) selectSymbol(tr.dataset.sfcode);   /* #7353 행·종목명 클릭 → 메인 차트 전환 */' in src,
+          "")
 
     # 2) 정적 — 검색 조건 설정 편집 창 (#5259·#5264 전략편집 조건식 편집기 그대로 재사용 · 1분봉~일봉 드롭다운 · 좌측 잘림 수정 · 타점차트 포함)
     ed = html[html.index('id="sfEditMask"'):html.index('id="sfEditMask"') + 3000]

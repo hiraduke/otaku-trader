@@ -14767,13 +14767,18 @@ table.sf-res td{text-align:left}
 table.sf-res td.num{text-align:right;font-variant-numeric:tabular-nums}
 table.sf-res thead[hidden]{display:none}
 table.sf-res td{padding:5px 6px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;vertical-align:middle}
-table.sf-res th:nth-child(1),table.sf-res td:nth-child(1){width:40%}
-table.sf-res th:nth-child(2),table.sf-res td:nth-child(2){width:32%}
-table.sf-res th:nth-child(3),table.sf-res td:nth-child(3){width:28%}
+table.sf-res th:nth-child(1),table.sf-res td:nth-child(1){width:31%}
+table.sf-res th:nth-child(2),table.sf-res td:nth-child(2){width:22%}
+table.sf-res th:nth-child(3),table.sf-res td:nth-child(3){width:20%}
+table.sf-res th:nth-child(4),table.sf-res td:nth-child(4){width:27%}
+table.sf-res th{white-space:nowrap}
 .sf-name{color:#e8edf3;font-weight:500;font-size:12.5px;overflow:hidden;text-overflow:ellipsis}
-.sf-price{color:#e8edf3}
-.sf-pricecell .sf-chg{font-size:11px}
-.sf-chg{margin-left:6px}
+.sf-price{color:#e8edf3;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sf-chg{white-space:nowrap;font-variant-numeric:tabular-nums}
+/* #7353·#7358·#7359 검색 결과 — 현재가·등락률 두 열 분리(숫자 칸 말줄임 없음) · 행·종목명 클릭 시 메인 차트 전환 */
+table.sf-res td.sf-pxcell,table.sf-res td.sf-ratecell,table.sf-res td.sf-tvcell{text-overflow:clip}
+table.sf-res tbody tr[data-sfcode]{cursor:pointer}
+table.sf-res tbody tr[data-sfcode]:hover td{background:#1b212a}
 .sf-add{min-width:28px;padding:1px 7px}
 /* #6030·#6031 검색 결과 — 추가 열 삭제: 행 마우스오버 시 거래대금 자리에 「추가」 버튼 표시 · 이미 추가된 종목은 거래대금 글자 색으로 구분 */
 .sf-res-bar{display:flex;align-items:center;gap:6px;margin:0 0 5px}
@@ -14881,7 +14886,7 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
       </div>
       <div class="sf-res-wrap" id="sfResWrap" hidden>
         <table class="sf-res" id="sfResult">
-          <thead id="sfResHead" hidden><tr><th>종목 · 거래대금 많은 순</th><th class="num">현재가 · 등락률</th><th class="num">거래대금</th></tr></thead>
+          <thead id="sfResHead" hidden><tr><th>종목 · 거래대금 많은 순</th><th class="num">현재가</th><th class="num">등락률</th><th class="num">거래대금</th></tr></thead>
           <tbody id="sfResBody"></tbody>
         </table>
       </div>
@@ -28798,7 +28803,10 @@ function tsortApplyToContainer(container, key, isTable){
   } else {
     info.rows.sort((ra, rb) => {
       for (const s of spec){
-        const cmp = tsortCompareVals(tsortRowVal(ra, s.col), tsortRowVal(rb, s.col));
+        const va = tsortRowVal(ra, s.col), vb = tsortRowVal(rb, s.col);
+        const ea = (va === "" || va === "—"), eb = (vb === "" || vb === "—");
+        if (ea !== eb) return ea ? 1 : -1;   /* #7359 빈 값은 오름·내림 모두 맨 뒤 */
+        const cmp = tsortCompareVals(va, vb);
         if (cmp !== 0) return s.dir === "desc" ? -cmp : cmp;
       }
       return Number(ra.dataset.naturalOrder || 0) - Number(rb.dataset.naturalOrder || 0);
@@ -32967,23 +32975,27 @@ function sfPaintResults(){
   if (wrap) wrap.hidden = false;
   if (head) head.hidden = !items.length;
   if (!items.length){
-    host.innerHTML = `<tr><td colspan="3" class="sf-empty">${esc(res.note)}</td></tr>`;
+    host.innerHTML = `<tr><td colspan="4" class="sf-empty">${esc(res.note)}</td></tr>`;
     return;
   }
   const tgt = sfTarget(); const lbl = sfTargetLabel(tgt);
   host.innerHTML = items.map(it => {
     const has = sfInGroup(it.code, tgt);
-    const chg = it.change_pct == null ? null : Number(it.change_pct);
-    const cls = chg == null ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));
-    const chgt = chg == null ? "" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
-    const priceTxt = Number(it.price || 0).toLocaleString("ko-KR");
+    const px = it.price == null || it.price === "" ? NaN : Number(it.price);
+    const pxOk = isFinite(px);
+    const priceTxt = pxOk ? px.toLocaleString("ko-KR") : "";
+    const chg = it.change_pct == null || it.change_pct === "" ? NaN : Number(it.change_pct);
+    const chgOk = isFinite(chg);
+    const cls = !chgOk ? "zero" : (chg > 0 ? "up" : (chg < 0 ? "down" : "zero"));
+    const chgt = !chgOk ? "" : ((chg > 0 ? "+" : "") + chg.toFixed(2) + "%");
     const tvTxt = sfFmtTr(it.trade_value);
     const tvCell = has
       ? `<td class="num sf-tvcell sf-added" title="이미 ${lbl} 관심종목에 있습니다"><span class="sf-tv">${tvTxt}</span></td>`
       : `<td class="num sf-tvcell"><span class="sf-tv">${tvTxt}</span><button type="button" class="btn ghost xs sf-add" data-sfadd="${esc(it.code)}" title="${lbl} 관심종목에 추가">추가</button></td>`;
     return `<tr data-sfcode="${esc(it.code)}"${has ? ' class="sf-added"' : ''}>
       <td class="txt"><div class="sf-name">${esc(it.name || it.code)}</div></td>
-      <td class="num sf-pricecell"><span class="sf-price">${priceTxt}</span><span class="sf-chg ${cls}">${chgt}</span></td>
+      <td class="num sf-pxcell" data-sort-value="${pxOk ? px : ""}"><span class="sf-price">${priceTxt}</span></td>
+      <td class="num sf-ratecell" data-sort-value="${chgOk ? chg : ""}"><span class="sf-chg ${cls}">${chgt}</span></td>
       ${tvCell}
     </tr>`;
   }).join("");
@@ -33163,7 +33175,12 @@ function sfSetTab(tab){
   if ($("sfCondDel")) $("sfCondDel").onclick = sfDeleteCond;
   if ($("sfRun")) $("sfRun").onclick = sfRun;
   document.querySelectorAll("#sfExcl [data-sfexcl]").forEach(c => { c.onchange = sfFilterChanged; });
-  if ($("sfResBody")) $("sfResBody").addEventListener("click", (ev) => { const b3 = ev.target.closest("[data-sfadd]"); if (b3 && !b3.disabled) sfAddStock(b3.dataset.sfadd); });
+  if ($("sfResBody")) $("sfResBody").addEventListener("click", (ev) => {
+    const b3 = ev.target.closest("[data-sfadd]");
+    if (b3){ if (!b3.disabled) sfAddStock(b3.dataset.sfadd); return; }   /* #7353 추가 버튼은 차트 전환과 분리 */
+    const tr = ev.target.closest("tr[data-sfcode]");
+    if (tr && tr.dataset.sfcode) selectSymbol(tr.dataset.sfcode);   /* #7353 행·종목명 클릭 → 메인 차트 전환 */
+  });
   if ($("sfAddAll")) $("sfAddAll").onclick = sfAddAll;
   if ($("sfEditClose")) $("sfEditClose").onclick = () => sfCloseEditor();
   if ($("sfEditCancel")) $("sfEditCancel").onclick = () => sfCloseEditor();
