@@ -76,10 +76,12 @@ _DRY_SESSION_PIN_DT = _dt6485.datetime(2026, 12, 29, 10, 0)     # 화요일 10:0
 
 
 def _dry_session_pinned(dt):
-    """#6485 _dry_match_session_open 원래 판정을 고정 시각(dt)으로 감싼다 — now 를 명시하면 원래 판정 그대로."""
+    """#6485·#6610 _dry_match_session_open 원래 판정을 고정 시각(dt)으로 감싼다 — now 를 명시하면 원래 판정 그대로.
+    #6610: 거절 문구(_dry_match_session_closed_msg)도 같은 고정 시각을 쓰도록 판정 시각 함수도 함께 고정한다."""
     @_ft6485.wraps(_DRY_SESSION_ORIG)
     def _f(now=None):
         return _DRY_SESSION_ORIG(now if now is not None else dt)
+    _wd6485._dry_match_session_now = lambda: dt
     return _f
 
 
@@ -90,6 +92,7 @@ _DASH_BOOT_6485 = (
     "import sys; sys.path.insert(0, %r); import datetime as _d; import web_dashboard as _w; "
     "_o = _w._dry_match_session_open; "
     "_w._dry_match_session_open = (lambda now=None: _o(now if now is not None else _d.datetime(2026, 12, 29, 10, 0))); "
+    "_w._dry_match_session_now = (lambda: _d.datetime(2026, 12, 29, 10, 0)); "
     "sys.exit(_w.main(sys.argv[1:]))" % HERE
 )
 
@@ -14004,6 +14007,154 @@ def t_dry_manual_session_guard_6485():
             pass
 
 
+# ---------------------------------------------------------------- #6610 KRX 휴장일(2026~2027) 가상 연습 매매 차단 가드
+def t_dry_krx_holiday_guard_6610():
+    """#6610 — KRX 휴장일(2026-12-31 연말 휴장·2027 신정·설·추석·국경일·대체공휴일)에는 가상 연습 수동 주문·자동 체결을 막는다.
+
+    2026-12-31 08:58:07 클로봇 1주 가상 매수 체결(대표님 att 1205) 재발 방지 — #6485 의 평일 08:00~20:00 가드에
+    KRX 휴장일(holidays.json · 2026~2027) 판정을 더하고, 휴장일 안내 문구와 평일 장 외 문구를 구분한다.
+    """
+    print("\n[15-a2] #6610 KRX 휴장일(2026~2027) 가상 연습 주문·자동 체결 차단 — 12/31 연말 휴장·1/1 신정 등")
+    sys.path.insert(0, HERE)
+    import web_dashboard as wd
+    HOL_MSG = "오늘은 KRX 휴장일입니다 (가상 연습 주문·체결 불가)."
+    MSG = "가상 연습 주문 시간 외입니다 (평일 08:00~20:00만 체결·접수 가능)."
+    _need = ["2026-01-01", "2026-02-16", "2026-03-02", "2026-05-01", "2026-05-25", "2026-06-03",
+             "2026-07-17", "2026-08-17", "2026-09-24", "2026-10-05", "2026-10-09", "2026-12-25", "2026-12-31",
+             "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-01", "2027-05-03", "2027-05-05", "2027-05-13",
+             "2027-07-19", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16", "2027-10-04", "2027-10-11",
+             "2027-12-27", "2027-12-31"]
+    _hj = json.load(open(os.path.join(HERE, "holidays.json"), encoding="utf-8"))
+    _hj_days = set(_hj.get("holidays") or [])
+    check("#6610 holidays.json 2026~2027 KRX 휴장일 33일 — 2026-12-31 연말 휴장·2027-01-01 신정·2027 추석 등 · KRX_HOLIDAYS 반영",
+          all(d in _hj_days for d in _need) and len(_hj_days) == 33
+          and all(d in wd.KRX_HOLIDAYS for d in ("2026-12-31", "2027-01-01", "2027-09-15", "2027-12-31"))
+          and "2026-12-30" not in wd.KRX_HOLIDAYS and "2027-01-04" not in wd.KRX_HOLIDAYS,
+          f"json={len(_hj_days)} krx={len(wd.KRX_HOLIDAYS)}")
+    check("#6610 내장 폴백 KRX_HOLIDAYS_FALLBACK — holidays.json 과 같은 33일(파일 없음·손상 시에도 차단 유지)",
+          set(wd.KRX_HOLIDAYS_FALLBACK) == _hj_days and len(wd.KRX_HOLIDAYS_FALLBACK) == 33,
+          f"fallback={len(wd.KRX_HOLIDAYS_FALLBACK)}")
+    _hol_dts = [datetime.datetime(2026, 12, 31, 8, 58), datetime.datetime(2026, 12, 31, 10, 0),
+                datetime.datetime(2026, 12, 25, 10, 0), datetime.datetime(2027, 1, 1, 10, 0),
+                datetime.datetime(2027, 2, 8, 10, 0), datetime.datetime(2027, 9, 15, 10, 0),
+                datetime.datetime(2027, 12, 31, 14, 0)]
+    check("#6610 _dry_match_session_open — KRX 휴장일(2026-12-31 08:58·10:00 · 12-25 · 2027-01-01·02-08·09-15·12-31) 모두 차단",
+          all(wd._dry_match_session_open(dt) is False for dt in _hol_dts),
+          str([(dt.strftime("%Y-%m-%d %H:%M"), wd._dry_match_session_open(dt)) for dt in _hol_dts]))
+    check("#6610 _dry_match_session_open — 비휴장 평일(2026-12-29·12-30 · 2027-01-04) 08:00~20:00 허용 · 07:59·20:01 거부 유지",
+          wd._dry_match_session_open(datetime.datetime(2026, 12, 29, 10, 0)) is True
+          and wd._dry_match_session_open(datetime.datetime(2026, 12, 30, 8, 0)) is True
+          and wd._dry_match_session_open(datetime.datetime(2026, 12, 30, 20, 0)) is True
+          and wd._dry_match_session_open(datetime.datetime(2027, 1, 4, 10, 0)) is True
+          and wd._dry_match_session_open(datetime.datetime(2026, 12, 29, 7, 59)) is False
+          and wd._dry_match_session_open(datetime.datetime(2026, 12, 29, 20, 1)) is False,
+          "")
+    check("#6610 휴장일 안내 문구 — '오늘은 KRX 휴장일입니다 (가상 연습 주문·체결 불가).' · 평일 장 외·주말은 기존 문구 유지",
+          wd._dry_match_session_closed_msg(datetime.datetime(2026, 12, 31, 8, 58)) == HOL_MSG
+          and wd._dry_match_session_closed_msg(datetime.datetime(2027, 1, 1, 10, 0)) == HOL_MSG
+          and wd._dry_match_session_closed_msg(datetime.datetime(2026, 12, 29, 23, 33)) == MSG
+          and wd._dry_match_session_closed_msg(datetime.datetime(2027, 1, 2, 12, 0)) == MSG,
+          wd._dry_match_session_closed_msg(datetime.datetime(2026, 12, 31, 8, 58)))
+    _src = open(DASH, encoding="utf-8").read()
+    check("#6610 정적 — _dry_match_session_open 이 KRX_HOLIDAYS 확인 · _dry 가 _dry_match_session_open() 뒤 _dry_match_session_closed_msg() 로 거절",
+          'now.strftime("%Y-%m-%d") in KRX_HOLIDAYS' in _src
+          and "if not _dry_match_session_open():\n            raise ValueError(_dry_match_session_closed_msg())" in _src,
+          "")
+
+    tmp = os.path.join(WORK, "_dry_krx_holiday_6610")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    wl = os.path.join(tmp, "watchlist.json")
+    json.dump({"symbols": [{"code": "005930", "name": "삼성전자", "market": "KOSPI", "strategy": "swing"}],
+               "settings": {"virtual_cash": 10_000_000}},
+              open(wl, "w", encoding="utf-8"), ensure_ascii=False)
+    BOOK = {"source": "generated",
+            "asks": [{"price": 54100, "qty": 5}, {"price": 54200, "qty": 50}],
+            "bids": [{"price": 54000, "qty": 5}, {"price": 53900, "qty": 50}]}
+
+    class FakeMarket:
+        def orderbook(self, code, mode="dry", quote_kind=None):
+            return json.loads(json.dumps(BOOK))
+
+        def cached_quote(self, code, max_age=600.0, kind=None):
+            return None
+
+    cfg = {"data_dir": tmp, "default_mode": "dry", "watchlist": wl, "market": FakeMarket()}
+    tr = wd.ManualTrader(cfg)
+    cfg["trader"] = tr
+    dbdry = os.path.join(tmp, "trades_dryrun.db")
+
+    def counts():
+        if not os.path.isfile(dbdry):
+            return {"orders": 0, "pending": 0, "fills": 0, "pos": 0}
+        con = sqlite3.connect(dbdry)
+        try:
+            return {"orders": con.execute("SELECT COUNT(*) FROM orders").fetchone()[0],
+                    "pending": con.execute("SELECT COUNT(*) FROM pending").fetchone()[0],
+                    "fills": con.execute("SELECT COUNT(*) FROM fills").fetchone()[0],
+                    "pos": con.execute("SELECT COALESCE(SUM(qty),0) FROM positions WHERE status='OPEN'").fetchone()[0]}
+        finally:
+            con.close()
+
+    odno = None
+    try:
+        # --- 1) 휴장일(대표님 제보 2026-12-31 08:58 · 10:00 · 2027-01-01 10:00): 수동 매수·매도·미체결 접수 모두 거절
+        for dt, label in (
+                (datetime.datetime(2026, 12, 31, 8, 58), "2026-12-31 08:58 (연말 휴장·대표님 제보 시각)"),
+                (datetime.datetime(2026, 12, 31, 10, 0), "2026-12-31 10:00 (연말 휴장·정규장 시각)"),
+                (datetime.datetime(2027, 1, 1, 10, 0), "2027-01-01 10:00 (신정)")):
+            wd._dry_match_session_open = _dry_session_pinned(dt)
+            before = counts()
+            bad = []
+            for side, body in (
+                    ("매수(시장가)", {"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 1}),
+                    ("매수(지정가·미체결)", {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 53000}),
+                    ("매도(시장가)", {"mode": "dry", "code": "005930", "side": "sell", "type": "market", "qty": 1})):
+                try:
+                    got = tr.order(body)
+                    bad.append(f"{side}=통과 {str(got)[:60]}")
+                except ValueError as e:
+                    if str(e) != HOL_MSG:
+                        bad.append(f"{side}=다른문구 {str(e)[:80]}")
+                except Exception as e:  # noqa: BLE001
+                    bad.append(f"{side}={type(e).__name__}:{str(e)[:60]}")
+            after = counts()
+            check(f"#6610 휴장일 {label} — 가상 수동 매수·매도·미체결 접수 모두 거절 · 휴장일 안내 문구 · 원장 변경 0건",
+                  not bad and after == before and after["fills"] == 0 and after["pos"] == 0,
+                  f"bad={bad} before={before} after={after}")
+
+        # --- 2) 비휴장 평일 2026-12-30 10:00: 매수 즉시 체결 + 지정가 미체결 대기 접수(기존 동작 유지)
+        wd._dry_match_session_open = _dry_session_pinned(datetime.datetime(2026, 12, 30, 10, 0))
+        r_ok = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "market", "qty": 2})
+        p_ok = tr.order({"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 1, "price": 53000})
+        odno = (p_ok.get("pending") or {}).get("odno")
+        c2 = counts()
+        check("#6610 비휴장 평일 2026-12-30 10:00 — 가상 수동 시장가 매수 즉시 체결(2주) · 지정가 매수 미체결 대기 접수(pending 1)",
+              r_ok.get("ok") and (r_ok.get("fill") or {}).get("qty") == 2 and bool(odno)
+              and c2["fills"] == 1 and c2["pending"] == 1 and c2["pos"] == 2, f"{str(r_ok)[:120]} · {str(p_ok)[:120]} · {c2}")
+
+        # --- 3) 자동 매칭(match_dry_open_orders) — 휴장일에는 대기 유지·체결 0건 (2026-12-31 10:00 · 2027-01-01 10:00)
+        _m_hol1 = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 31, 10, 0))
+        _m_hol2 = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2027, 1, 1, 10, 0))
+        check("#6610 휴장일 자동 매칭 차단 — match_dry_open_orders(2026-12-31 10:00 · 2027-01-01 10:00) filled 0 · 대기 주문 유지",
+              _m_hol1.get("filled") == [] and _m_hol1.get("checked") == 0 and bool(_m_hol1.get("skipped"))
+              and _m_hol2.get("filled") == [] and _m_hol2.get("checked") == 0
+              and len(wd._dry_open_orders(dbdry, "005930")) == 1
+              and counts()["pending"] == 1,
+              f"hol1={str(_m_hol1)[:100]} / hol2={str(_m_hol2)[:100]}")
+        _m_week = wd.match_dry_open_orders(cfg, code="005930", book=BOOK, now=datetime.datetime(2026, 12, 30, 10, 30))
+        check("#6610 같은 대기 주문도 비휴장 평일 2026-12-30 10:30 에는 매칭 검사 진행(checked 1 · 장외 스킵 아님) — 휴장일 판정이 원인임을 확인",
+              _m_week.get("skipped") is None and _m_week.get("checked") == 1,
+              str(_m_week)[:140])
+    finally:
+        wd._dry_match_session_open = _dry_session_pinned(_DRY_SESSION_PIN_DT)
+        try:
+            if odno:
+                wd.cancel_pending_order(cfg, {"mode": "dry", "code": "005930", "odno": odno})
+        except Exception:
+            pass
+
+
 # ---------------------------------------------------------------- #3828 PR #108 후속 화면 (평가가 폴백 배지·장외 상태줄)
 def t_dry_open_queue_3965():
     """#3965·#4121 가상(DRY) 미체결 대기 주문 큐 — 접수·정정·취소·호가 도달 VWAP 체결·#4121 경고 통과·장외 대기·손절 가드 회귀."""
@@ -15850,6 +16001,7 @@ def main():
         t_perf_compare()
         t_dry_orderbook_vwap_3800()
         t_dry_manual_session_guard_6485()
+        t_dry_krx_holiday_guard_6610()
         t_dry_open_queue_3965()
         t_dry_sell_avail_4248_4251()
         t_fill_sound_6137_ui()
