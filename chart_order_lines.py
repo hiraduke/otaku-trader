@@ -50,6 +50,10 @@
   · #6141(대표님 지시): 주문선 생성·주문 차단 — 보유 0주면 일반 매도선(sell)을 만들지 않고(짧은 안내 토스트),
     예수금(주문 가능 금액)이 부족하면 매수선(buy)을 만들지 않는다. 원클릭 차트 주문·호가 클릭·드래그 [초안] 생성과
     주문 전송 경로 모두에서 같은 검사(lineBlockMsg)를 거친다. 손절(sl) 계획선 가드(#3782)는 그대로 둔다.
+  · #6696·#6697(대표님 지시): 익절·손절 드롭다운 플레이스홀더·차트 초안 라벨에서 '익절 · 현재가'/'손절 · 현재가'의
+    `현재가` 단어를 뺀다(미보유 기준일 때는 '익절'/'손절'만 표시 · 보유 중 '평단'/'평단없음'은 유지).
+    보유 0주(매도 가능 0주) 확정이면 익절·손절 초안선도 만들지 않는다 — #6141 매도선 차단과 같은 기준·같은 헬퍼
+    (lineBlockMsg)로 드롭다운·주문 전송 경로를 막고, 문구는 `매도 가능 수량이 0주입니다 — 보유 0주 (익절선/손절선을 만들 수 없습니다)`. 
   · #5947·#5948·#5950(대표님 지시): 주문·초안 선 스타일 — ○ [초안] 1px 점선(dashed) · ● 미체결 1px 실선(solid) 고정.
     단일·다중 선택 시에도 굵기 1px·선 종류는 그대로 두고 노란색(#ffd166)으로 색상만 바꾼다(두꺼운 노란 형광 glow·box-shadow 제거).
     선택 라벨 박스도 형광 번짐 없이 배경·테두리 톤만 은은하게 강조한다(호버처럼).
@@ -506,6 +510,14 @@ const ChartOrderLines = (function(){
   const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";
   /* #6141: 주문선 생성 차단 안내 — 보유 0주 매도선 · 예수금 부족 매수선 */
   const SELL0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (매도선을 만들 수 없습니다)";
+  /* #6696·#6697: 보유 0주 확정 시 익절·손절 초안선도 막는다 — #6141 매도선 안내와 같은 문구 스타일 */
+  const TP0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (익절선을 만들 수 없습니다)";
+  const SL0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (손절선을 만들 수 없습니다)";
+  function zeroHoldingMsg(kind){
+    if (kind === "tp") return TP0_LINE_MSG;
+    if (kind === "sl") return SL0_LINE_MSG;
+    return SELL0_LINE_MSG;
+  }
   const BUY_FEE_RATE = 0.00015;
   function buyShortMsg(need, avail){
     return "예수금 부족 — 매수선을 만들 수 없습니다 (필요 " + won(Math.round(need)) + " / 주문 가능 "
@@ -704,7 +716,8 @@ const ChartOrderLines = (function(){
     if (h && h.avg > 0) return {mode: "avg", price: h.avg, avg: h.avg, qty: h.qty,
                                  note: "매수평단 " + n(Math.round(h.avg)) + "원 기준", short: "평단"};
     if (h) return {mode: "noavg", price: cur, avg: 0, qty: h.qty, note: "평단가 없음 · 현재가 기준", short: "평단없음"};
-    return {mode: "cur", price: cur, avg: 0, qty: 0, note: "미보유 · 현재가 기준", short: "현재가"};
+    /* #6696: 미보유 기준일 때는 라벨에 '현재가'를 붙이지 않는다(드롭다운·초안 라벨은 '익절'/'손절'만 표시) */
+    return {mode: "cur", price: cur, avg: 0, qty: 0, note: "미보유 · 현재가 기준", short: ""};
   }
   /* #5571·#5572: 주문선 % 라벨의 기준가 — 익절·손절은 보유 중이면 매수평단, 아니면 현재가(차트 기준가) */
   function draftRefPrice(d){
@@ -847,11 +860,12 @@ const ChartOrderLines = (function(){
   function buyNeedAmount(price, qty){
     return Math.max(0, Number(price) || 0) * Math.max(0, Math.floor(Number(qty) || 0)) * (1 + BUY_FEE_RATE);
   }
-  /* #6141: 주문선 생성·주문 공통 차단 사유 — "" 이면 허용. 손절(sl)·익절(tp)은 이 검사 대상이 아니다(#3782 유지). */
+  /* #6141·#6696: 주문선 생성·주문 공통 차단 사유 — "" 이면 허용.
+     매도(sell)·익절(tp)·손절(sl)은 보유 0주 확정이면 막는다(#6141 매도선과 같은 기준). */
   function lineBlockMsg(kind, code, price, qty){
-    if (kind === "sell"){
+    if (kind === "sell" || kind === "tp" || kind === "sl"){
       const hs = confirmedHolding(code || chCode());
-      if (hs && hs.qty <= 0) return SELL0_LINE_MSG;          /* 보유 0주 확정 — 매도선 차단 */
+      if (hs && hs.qty <= 0) return zeroHoldingMsg(kind);   /* 보유 0주 확정 — 매도·익절·손절선 차단 */
       return "";
     }
     if (kind === "buy"){
@@ -2728,9 +2742,10 @@ const ChartOrderLines = (function(){
       /* #5571·#5572: 익절·손절 기준가 — 보유 중 매수평단, 미보유·평단가 없음이면 현재가 폴백 */
       const base = tpSlBaseInfo(k, chCode());
       const basePx = (base.mode === "avg") ? base.price : cur;
-      /* #5571·#5572: 익절·손절 기준가를 드롭다운 플레이스홀더에 표시 — '익절 ▾ · 평단' / '손절 ▾ · 현재가' / '· 평단없음'
-         (옵션 라벨은 원래 폭 그대로 두어 툴바 한 줄 레이아웃을 밀지 않는다) */
-      const baseSfx = (k === "tp" || k === "sl") ? (" · " + (base.short || "현재가")) : "";
+      /* #5571·#5572·#6696: 익절·손절 기준가를 드롭다운 플레이스홀더에 표시 — 보유 중 '익절 · 평단' / '평단없음' ·
+         미보유 기준(short "")은 접미사 없이 '익절'/'손절'만 (옵션 라벨은 원래 폭 그대로 두어 툴바 한 줄 레이아웃을 밀지 않는다) */
+      /* #6696: 미보유 기준(short "")이면 접미사를 붙이지 않는다 — '익절'/'손절'만 표시 */
+      const baseSfx = ((k === "tp" || k === "sl") && base.short) ? (" · " + base.short) : "";
       let html = `<option value="">${QUICK_TXT[k]}${baseSfx}</option>`;
       QUICK_OPTS[k].forEach(p => {
         const target = basePx > 0 ? snapPrice(basePx * (1 + p / 100)) : 0;
@@ -2784,9 +2799,9 @@ const ChartOrderLines = (function(){
     }
     const target = snapPrice(basePx * (1 + pct / 100));
     if (!(target > 0)){ toast((base.mode === "avg" ? "매수평단" : "현재가") + " 기준 목표가를 계산하지 못했습니다.", true); return; }
-    /* #6141: 보유 0주 매도선 · 예수금 부족 매수선 생성 차단 — 손절(sl)·익절(tp)은 대상 아님 */
-    if (kind === "sell"){
-      const gmS = lineBlockMsg("sell", code, target, 0);
+    /* #6141·#6696: 보유 0주 매도·익절·손절선 · 예수금 부족 매수선 생성 차단 */
+    if (kind === "sell" || kind === "tp" || kind === "sl"){
+      const gmS = lineBlockMsg(kind, code, target, 0);
       if (gmS){
         try { applyQuickRatioForSide(kind, false); } catch(e){}   /* 가능수량 표시를 '매도 가능 0주'로 맞춘다 */
         toast(gmS, true); return;
@@ -2801,10 +2816,8 @@ const ChartOrderLines = (function(){
     if (S.quick.pct > 0 && !(qRatio > 0)) return;   // 비율 계산 불가 → 안내 토스트만, 어떤 수량으로도 선을 만들지 않는다
     const qty = quickQty(kind, target, true);
     if (!(qty > 0)) return;                       // 계산 불가 → 안내 토스트만, 기본 수량 fallback 없이 선을 만들지 않는다
-    if (kind === "buy" || kind === "sell"){
-      const gmQ = lineBlockMsg(kind, code, target, qty);
-      if (gmQ){ toast(gmQ, true); return; }
-    }
+    const gmQ = lineBlockMsg(kind, code, target, qty);
+    if (gmQ){ toast(gmQ, true); return; }
     const d = addDraft(code, kindSide(kind), target, qty);
     d.kind = kind; d.source = "quick"; d.needOrder = true;
     /* #3870·#5571·#5572: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 기준가는 익절·손절이면

@@ -4828,21 +4828,21 @@ def t_orderline_guard_6141():
           and "function buyNeedAmount(price, qty){" in js
           and "function lineBlockMsg(kind, code, price, qty){" in js
           and "const hs = confirmedHolding(code || chCode());" in js
-          and "if (hs && hs.qty <= 0) return SELL0_LINE_MSG;" in js
+          and "if (hs && hs.qty <= 0) return zeroHoldingMsg(kind);" in js
           and "const avail = orderableCash(curModeName());" in js
           and "if (need > avail + 1) return buyShortMsg(need, avail);" in js,
           "")
-    check("#6141 가드 배선 — 생성 경로(호가 클릭 onOrderbookClick·원클릭 oneClickPlaceOrder·드롭다운 onQuickSelect)와 주문 경로(oneClickSubmit·submitDraft·submitQuickDraftAsync) 모두 lineBlockMsg 로 차단 · 익절(tp)·손절(sl)은 대상 아님(#3782 유지)",
+    check("#6141·#6696 가드 배선 — 생성 경로(호가 클릭 onOrderbookClick·원클릭 oneClickPlaceOrder·드롭다운 onQuickSelect)와 주문 경로(oneClickSubmit·submitDraft·submitQuickDraftAsync) 모두 lineBlockMsg 로 차단 · 보유 0주 확정 시 매도(sell)·익절(tp)·손절(sl) 전부 차단(#3782 손절 계획선 가드 유지)",
           js.count("lineBlockMsg(") >= 8
           and js.count("const gmsg = lineBlockMsg(sideNow, code, px, qty);") == 1
           and js.count("const gmsg = lineBlockMsg(s, code, px, qty);") == 1
           and js.count("const gmsg = lineBlockMsg(side, code, price, qty);") == 1
           and js.count("const gm = lineBlockMsg(side, code, price, qty);") == 1
           and "const gm = lineBlockMsg(normSide(d.side), code, price, qty);" in js
-          and "const gmS = lineBlockMsg(\"sell\", code, target, 0);" in js
+          and "const gmS = lineBlockMsg(kind, code, target, 0);" in js
+          and 'if (kind === "sell" || kind === "tp" || kind === "sl"){\n      const gmS = lineBlockMsg(kind, code, target, 0);' in js
           and "const gmB = lineBlockMsg(\"buy\", code, target, Math.floor(Number(S.quick.val) || 0));" in js
           and "const gmQ = lineBlockMsg(kind, code, target, qty);" in js
-          and 'if (kind === "buy" || kind === "sell"){\n      const gmQ = lineBlockMsg(kind, code, target, qty);' in js
           and 'const k = (kind === "buy" || kind === "sell")' not in js
           and "/* #3782: 손절 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 주문 전송을 절대 차단 */" in js
           and 'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js
@@ -4904,6 +4904,42 @@ def t_orderline_guard_6141():
               e_sell0 == "매도 가능 수량이 0주입니다 — 보유 0주 (가상 연습).", e_sell0[:160])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def t_tpsl_label_zero_guard_6696():
+    print("\n[32] #6696·#6697 익절·손절 라벨 '현재가' 제거 · 보유 0주 익절·손절 초안선 생성 차단 — lineBlockMsg 공통 가드")
+    import chart_order_lines as col
+    js = col.order_lines_js()
+    src = _read("web_dashboard.py")
+    check("#6696 정적 — 미보유 기준 라벨 접미사 제거: tpSlBaseInfo cur short \"\" · baseSfx 는 short 있을 때만('평단'/'평단없음' 유지) · '· 현재가' 플레이스홀더·초안 라벨 없음",
+          'return {mode: "cur", price: cur, avg: 0, qty: 0, note: "미보유 · 현재가 기준", short: ""};' in js
+          and 'base.short || "현재가"' not in js
+          and 'const baseSfx = ((k === "tp" || k === "sl") && base.short) ? (" · " + base.short) : "";' in js
+          and '<option value="">${QUICK_TXT[k]}${baseSfx}</option>' in js
+          and 'note: "매수평단 " + n(Math.round(h.avg)) + "원 기준", short: "평단"' in js
+          and 'note: "평단가 없음 · 현재가 기준", short: "평단없음"' in js
+          and '(it.basisShort ? " · " + it.basisShort : "")' in js,
+          "")
+    check("#6696 회귀 방지 — 드롭다운 옵션 텍스트에 '익절 · 현재가'/'손절 · 현재가' 하드코딩 없음 · 지정가/시장가 등 다른 주문 유형 표시는 그대로",
+          "익절 · 현재가" not in js and "손절 · 현재가" not in js
+          and "시장가 — 현재가 " in src and 'ot === "market"' in src,
+          "")
+    check("#6697 정적 — 보유 0주 확정 시 익절(tp)·손절(sl) 초안선 차단: TP0/SL0 안내 상수(#6141 SELL0_LINE_MSG 와 같은 문구 스타일) · zeroHoldingMsg · lineBlockMsg 가 sell/tp/sl 공통 confirmedHolding 기준으로 막음",
+          'const TP0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (익절선을 만들 수 없습니다)";' in js
+          and 'const SL0_LINE_MSG = "매도 가능 수량이 0주입니다 — 보유 0주 (손절선을 만들 수 없습니다)";' in js
+          and "function zeroHoldingMsg(kind){" in js
+          and 'if (kind === "sell" || kind === "tp" || kind === "sl"){' in js
+          and 'if (hs && hs.qty <= 0) return zeroHoldingMsg(kind);' in js
+          and 'if (kind === "sell" || kind === "tp" || kind === "sl"){\n      const gmS = lineBlockMsg(kind, code, target, 0);' in js,
+          "")
+    check("#6697 배선 — 드롭다운 onQuickSelect(익절·손절 포함) 조기 차단 + 전송 경로(submitDraft·submitQuickDraftAsync)는 kindSide(tp/sl→sell) 로 같은 가드 · #3782 손절 계획선 전송 차단 유지",
+          js.count('return zeroHoldingMsg(kind);') == 1
+          and 'toast(gmS, true); return;' in js
+          and 'const gmQ = lineBlockMsg(kind, code, target, qty);' in js
+          and 'const side = kindSide(kind);' in js
+          and 'const gm = lineBlockMsg(side, code, price, qty);' in js
+          and 'if (blockSlOrder(d)) return' in js,
+          "")
 
 
 def main():
@@ -6216,6 +6252,7 @@ def main():
     t_fills_pnl_col_width_6094()
     t_crosshair_axis_badge_6192()
     t_orderline_guard_6141()
+    t_tpsl_label_zero_guard_6696()
     print("\n" + "=" * 62)
     passed = sum(1 for _, ok, _ in results if ok)
     print(f"결과: {passed}/{len(results)} 통과  " + ("✅ 전체 PASS" if passed == len(results) else "❌ 실패 있음"))
