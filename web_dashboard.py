@@ -15747,6 +15747,10 @@ table.dt th.th-sell .ts-short{display:none}
 /* #6819: 펼침 종목 행 바탕색 = 클릭한 상위 행(펼침 #182130)과 동일 — 계층은 좌측 들여쓰기선·여백으로 구분 */
 #retList table.dt tbody tr.ret-det td,#perfList table.dt tbody tr.ret-det td{background:#182130;border-bottom:1px solid #1a232e;color:#b9c9dc}
 #retList table.dt tbody tr.ret-det:hover td,#perfList table.dt tbody tr.ret-det:hover td{background:#182130}
+/* #6916: 펼침 종목 행 클릭 → 메인 차트·매수/매도 패널 전환 — 클릭 가능 표시(포인터·호버) */
+#retList table.dt tbody tr.ret-det.clickable,#perfList table.dt tbody tr.ret-det.clickable{cursor:pointer}
+#retList table.dt tbody tr.ret-det.clickable:hover td,#perfList table.dt tbody tr.ret-det.clickable:hover td{background:#1b2432}
+#retList table.dt tbody tr.ret-det.clickable:focus-visible,#perfList table.dt tbody tr.ret-det.clickable:focus-visible{outline:1px solid #4d6b8f;outline-offset:-1px}
 #retList table.dt tbody tr.ret-det td.d-sp,#perfList table.dt tbody tr.ret-det td.d-sp{border-left:2px solid #2c3e53}
 #retList table.dt tbody tr.ret-det td.d-sym,#perfList table.dt tbody tr.ret-det td.d-sym{padding-left:14px;color:#cfe0f2;text-overflow:ellipsis}
 /* #6808: 펼침 종목 행 손익·수익률 색상 — 상위 행과 같은 .up/.down/.zero 규칙(수익 빨강 · 손실 파랑 · 0 기본색) */
@@ -26404,8 +26408,11 @@ function paintBucketList(listId, headId, period, data){
       <td class="num ${cls(r.ret)}">${pct(r.ret)}</td>
     </tr>`;
     // #6592: 펼친 상세는 이 행 바로 뒤(다음 행과 사이)에 끼워 넣는다 — 같은 열 정렬 유지, 기본은 hidden
-    const detRows = canXp ? det.map(d => `
-    <tr class="ret-det" data-xk="${esc(xk)}"${open ? "" : " hidden"}>
+    // #6916: 펼침 종목 행 클릭 → 그 종목 코드로 메인 차트·매수/매도 패널 전환 (selectSymbol)
+    const detRows = canXp ? det.map(d => {
+      const dc = String(d.code || "").trim();
+      return `
+    <tr class="ret-det${dc ? " clickable" : ""}" data-xk="${esc(xk)}"${dc ? ` data-code="${esc(dc)}" tabindex="0" title="클릭하면 이 종목 차트로 바뀝니다"` : ""}${open ? "" : " hidden"}>
       <td class="d-sp"></td>
       <td class="l d-sym">${esc(d.name || d.code || "")}</td>
       <td class="num">${n(d.trades)}건</td>
@@ -26413,12 +26420,19 @@ function paintBucketList(listId, headId, period, data){
       <td class="num ${cls(d.pnl_scalp)}">${signedWon(d.pnl_scalp)}</td>
       <td class="num ${cls(d.pnl)}">${signedWon(d.pnl)}</td>
       <td class="num ${cls(d.return_pct)}">${pct(d.return_pct)}</td>
-    </tr>`).join("") : "";
+    </tr>`;
+    }).join("") : "";
     return main + detRows;
   }).join("") + `</tbody></table>`;
   host.querySelectorAll("tr.xp-row").forEach(tr => {
     tr.onclick = () => toggleBucketDetail(tr);
     tr.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); toggleBucketDetail(tr); } };
+  });
+  /* #6916: 펼침 종목 행 클릭 → 메인 차트·매수/매도 패널을 그 종목으로 전환 · 상위 행 아코디언은 그대로 유지 */
+  host.querySelectorAll("tr.ret-det[data-code]").forEach(tr => {
+    const pick = () => { const code = tr.dataset.code; if (code) selectSymbol(code); };
+    tr.onclick = ev => { ev.stopPropagation(); pick(); };
+    tr.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " "){ ev.preventDefault(); ev.stopPropagation(); pick(); } };
   });
 }
 const PERF = {period: "daily", data: null, hover: null};
