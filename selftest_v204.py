@@ -6494,6 +6494,58 @@ def t_ux_upgrade():
               and ax["persist"] == {"vis": 1, "exp": ["false", "true", "-"], "xpOpen": [False, True, False]}
               and ax["zeroRow"]["xp"] is False and ax["zeroRow"]["aria"] == "-" and ax["zeroRow"]["xk"] == "",
               str(ax)[:600])
+        # --- #6916 일자별 펼침 종목 행 클릭 → 메인 차트·매수/매도 패널 전환 · 상위 행 아코디언 유지
+        sub = pg.evaluate(r"""(async () => {
+            const det = (code, name, trades, sw, sc, pnl, ret) => ({code, name, trades, pnl_swing: sw, pnl_scalp: sc, pnl, return_pct: ret});
+            const fake = {base_capital: 10000000, buckets: [
+              {key: '2026-12-30', label: '12-30', trades: 9, pnl: 8452, return_pct: 0.08, pnl_swing: 8452, pnl_scalp: 0,
+               symbols: [{code:'005930', name:'삼성전자', trades:4, pnl:20000}, {code:'053800', name:'안랩', trades:3, pnl:-11548},
+                         {code:'466100', name:'클로봇', trades:2, pnl:0}],
+               symbols_detail: [det('005930', '삼성전자', 4, 20000, 0, 20000, 0.20), det('053800', '안랩', 3, -11548, 0, -11548, -0.12),
+                                det('466100', '클로봇', 2, 0, 0, 0, 0.00)]}
+            ]};
+            const host = document.getElementById('retList');
+            if (BUCKET_OPEN.retList) BUCKET_OPEN.retList.clear();
+            paintBucketList('retList', 'retListHead', 'daily', fake);
+            const tb = host.querySelector('#retTable');
+            const main = tb.querySelector('tbody tr.ret-tr');
+            main.click();
+            const dets = [...tb.querySelectorAll('tbody tr.ret-det')];
+            const d0 = dets.find(tr => tr.dataset.code === '005930');
+            const d1 = dets.find(tr => tr.dataset.code === '053800');
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const snap = () => ({sym: CH.symbol, ord: ORD.code, ordCode: (document.getElementById('ordCode') || {}).value,
+                                 aria: main.getAttribute('aria-expanded'), xpOpen: main.classList.contains('xp-open'),
+                                 vis: dets.filter(tr => !tr.hidden).length});
+            const out = {detN: dets.length, codes: dets.map(tr => tr.dataset.code || ''),
+                         clickable: dets.map(tr => tr.classList.contains('clickable')),
+                         cursor: d0 ? getComputedStyle(d0).cursor : '', title: d0 ? d0.title : '', before: snap()};
+            // 종목명 칸을 눌러도 클릭이 행으로 올라와 전환된다
+            const nameCell = d0 ? d0.querySelector('td.d-sym') : null;
+            if (nameCell) nameCell.click(); else if (d0) d0.click();
+            await wait(900);
+            out.afterRowClick = snap();
+            // 키보드 Enter 로도 같은 전환
+            d1.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+            await wait(900);
+            out.afterKey = snap();
+            // 상태 복원
+            if (BUCKET_OPEN.retList) BUCKET_OPEN.retList.clear();
+            paintBucketList('retList', 'retListHead', RET.period, RET.data || {buckets: []});
+            selectSymbol('059270'); await wait(700);
+            return out;
+        })()""")
+        check("#6916 일자별 펼침 종목 행 클릭 — 클릭 가능 표시(포인터·툴팁) · 종목명 클릭 시 메인 차트(CH.symbol)·매수/매도 패널(ORD.code·ordCode) 전환 · 상위 행 아코디언 유지 · Enter 키 지원 · #6914",
+              sub["detN"] == 3 and sub["codes"] == ["005930", "053800", "466100"]
+              and all(sub["clickable"]) and sub["cursor"] == "pointer" and "차트" in sub["title"]
+              and sub["before"]["sym"] != "005930"
+              and sub["afterRowClick"]["sym"] == "005930" and sub["afterRowClick"]["ord"] == "005930"
+              and sub["afterRowClick"]["ordCode"] == "005930"
+              and sub["afterRowClick"]["aria"] == "true" and sub["afterRowClick"]["xpOpen"] and sub["afterRowClick"]["vis"] == 3
+              and sub["afterKey"]["sym"] == "053800" and sub["afterKey"]["ord"] == "053800"
+              and sub["afterKey"]["ordCode"] == "053800"
+              and sub["afterKey"]["aria"] == "true" and sub["afterKey"]["vis"] == 3,
+              str(sub)[:400])
         # --- #6835·#6836·#6839 차트 우측 가격축 라벨 — 설정 고정 예정가(+7·+12·+18·+25% 익절 · -4.2% 손절) 제거 · 활성 전략·AI·수동의 매수·매도 타점/예정선만 출처 약칭 · 전략 필터 연동 · 충돌 세로 오프셋 · 이평 끝값 제거 · #2469 상단 WS 상태 칸
         glb = pg.evaluate(r"""(() => {
             const orig = CH.data, oo = CH.opts, os = CH.strats;
