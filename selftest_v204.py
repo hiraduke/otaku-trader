@@ -13641,7 +13641,7 @@ def t_dry_orderbook_vwap_3800():
     con.close()
     check("#3800 체결 기록은 레벨별 여러 행이 아니라 VWAP 1행 · 보유 평단 54,150 반영",
           len(rows) == 1 and rows[0]["side"] == "buy" and rows[0]["qty"] == 10 and rows[0]["price"] == 54150
-          and rows[0]["reason"].startswith("수동 매수(모의·대시보드·호가체결 ")
+          and rows[0]["reason"].startswith("수동 매수(가상·대시보드·호가체결 ")
           and pos["qty"] == 10 and abs(pos["avg_price"] - 54150) < 0.01, str(rows)[:200])
 
     # #3965: 즉시 체결 불가 지정가는 거절하지 않고 가상 미체결 대기 큐에 접수한다 (PR #108의 거절을 대체)
@@ -14213,7 +14213,7 @@ def t_dry_open_queue_3965():
     check("#3965 잔량 6주 2차 호가 도달 체결(53,900) — 체결 내역 2행(odno=DRY-…)·평단 갱신·orders FILLED·pending 제거",
           f2.get("qty") == 6 and f2.get("price") == 53900 and f2.get("remaining") == 0
           and len(fills_b) == 2 and fills_b[0]["qty"] == 4 and fills_b[1]["qty"] == 6
-          and all(str(x["reason"]).startswith("수동 매수(모의·대시보드·미체결 체결 ") for x in fills_b)
+          and all(str(x["reason"]).startswith("수동 매수(가상·대시보드·미체결 체결 ") for x in fills_b)
           and o_done.get("status") == "FILLED" and p_left == 0
           and pos_b["qty"] == 20 and abs(pos_b["avg_price"] - 54045) < 0.01,
           f"{f2} pos={pos_b} orders={o_done} pending={p_left} fills={fills_b}")
@@ -15647,7 +15647,7 @@ def t_hover_tooltip_bg_6257():
           and ".ctip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);" in src
           and ".prev-tip{position:absolute;pointer-events:none;background:rgba(20,24,29,.96);" in src
           and "border-radius:6px;background:rgba(20,24,29,.82);max-width:236px;" in src
-          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:230px;max-width:460px;background:rgba(20,24,29,.95);" in src
+          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:260px;max-width:min(680px,calc(100% - 12px));background:rgba(20,24,29,.95);" in src
           and ".ch-guide-tip{position:absolute;z-index:10;min-width:210px;max-width:430px;background:rgba(20,24,29,.96);" in src
           and ".ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;" in src and "background:rgba(20,24,29,.94)" in src
           and "background:#14181d;border:1px solid #3a4453;" in src,
