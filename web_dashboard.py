@@ -14798,6 +14798,13 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
 #sfEditMask .ce-ez3 > .ce-formula.sf-formula-top .ce-chips{margin:0}
 #sfEditMask .ce-ez3 > .ce-formula.sf-formula-top .ce-formula-foot{display:none}
 #sfEditMask #sfPrevBox{margin-top:0}
+/* #7028 모달 조건식(좌)↔미리보기(우) 대응 행 1:1 수평 정렬 — 머리줄 높이·행 간격·논리연산자 줄을 좌측과 같은 규격으로 맞춘다 */
+#sfEditMask #sfPrevBox{padding-top:0}
+#sfEditMask #sfPrevBox > .ce-formula-h{height:auto;display:flex;align-items:center;line-height:18px;padding:0;border-bottom:1px solid #1a222c}
+#sfEditMask #ceSentence{display:flex;flex-direction:column;gap:3px;margin-top:0;padding:0 0 4px}
+#sfEditMask #ceSentence > .ce-prev-block{display:flex;flex-direction:column}
+#sfEditMask #ceSentence > .ce-prev-block > .ce-prev-item{flex:1 1 auto}
+#sfEditMask #ceSentence > .ce-prev-join{flex:0 0 auto;line-height:1.7}
 @media (min-width:1401px){
   #sfEditMask .ce-ez3{grid-template-rows:auto minmax(0,1fr) minmax(300px,48%)}
   #sfEditMask .ce-ez3 > .ce-formula.sf-formula-top{grid-row:1}
@@ -14813,7 +14820,7 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
 #sfEditMask .ce-ez3-formula{overflow-y:auto}
 .sf-prevbox{margin-top:8px;padding:6px 8px;border:1px solid var(--line);border-radius:4px;background:#0e1318;min-width:0}
 .sf-prevbox .ce-preview-side{color:var(--muted);font-size:10.5px;font-weight:400}
-#sfEditMask #ceSentence{font-size:11.5px;line-height:1.7;margin-top:4px}
+#sfEditMask #ceSentence{font-size:11.5px;line-height:1.7;margin-top:0}
 .sf-err{margin:0 12px 4px;padding:5px 7px;border:1px solid #4e2a31;background:#1d1416;color:#d4909c;border-radius:4px;font-size:11px;white-space:pre-line}
 .sf-foot{display:flex;align-items:center;gap:6px;padding:8px 12px;border-top:1px solid var(--line2);flex:0 0 auto}
 .sf-foot .msg{font-size:10.5px;color:var(--muted);flex:1 1 auto}
@@ -31245,6 +31252,13 @@ function cePaintSentence(){
     } else {
       html += `<div class="ce-prev-empty">수식에 켜진 조건이 없습니다 — 꺼짐 조건은 평가에서 제외됩니다.</div>`;
     }
+  } else if (SE.finderMode){
+    /* #7028 검색 조건 설정 모달 — 좌측 편집 카드와 1:1 수평 정렬되도록 논리연산자 줄을 카드 밖 별도 행으로 그린다 */
+    activeRows.forEach((x, k) => {
+      const jt = String(x.r.join || "AND").toUpperCase();
+      if (k > 0) html += `<div class="ce-prev-join" data-cepjoin="${x.i}">${jt === "OR" ? "또는" : "그리고"}</div>`;
+      html += `<div class="ce-prev-block" data-cepblock="${x.i}">${prevItemHtml(x.r, x.i)}</div>`;
+    });
   } else {
     activeRows.forEach((x, k) => {
       const jt = String(x.r.join || "AND").toUpperCase();
@@ -31284,6 +31298,7 @@ function ceAlignRowHeights(){
   ceSyncLock(140);
   document.querySelectorAll("#ceDetail > [data-ezrow], #ceSentence > .ce-prev-block").forEach(el => { el.style.minHeight = ""; });
   document.querySelectorAll("#ceSentence .ce-prev-item").forEach(el => { el.style.minHeight = ""; });
+  document.querySelectorAll("#ceDetail > .ce-joinline, #ceSentence > .ce-prev-join").forEach(el => { el.style.minHeight = ""; });
   /* #1977 ②: 900px 이하 모바일은 2칸(편집·미리보기)이 세로로 쌓인다 — 행 높이 맞춤(min-height)을 적용하지 않아 카드 빈 높이를 없앤다 */
   if (window.innerWidth <= 900){
     setList.style.paddingBottom = "";
@@ -31303,6 +31318,18 @@ function ceAlignRowHeights(){
     if (blk) blk.style.minHeight = target + "px";
     else if (pItem) pItem.style.minHeight = target + "px";
   });
+  /* #7028 모달 편집 카드 사이 그리고/또는 줄(ce-joinline)과 미리보기 논리연산자 줄(ce-prev-join)을 같은 높이로 맞춘다 */
+  if (SE.finderMode){
+    const jLines = [...setList.querySelectorAll(":scope > .ce-joinline")];
+    const jPrevs = [...prevHost.querySelectorAll(":scope > .ce-prev-join")];
+    jLines.forEach((jl, k) => {
+      const pj = jPrevs[k]; if (!pj) return;
+      const hj = Math.max(jl.offsetHeight, pj.offsetHeight);
+      if (!hj) return;
+      jl.style.minHeight = hj + "px";
+      pj.style.minHeight = hj + "px";
+    });
+  }
   /* #6523 편집 칸의 고정 풋터(시장 조건·수식) 높이만큼 미리보기 칸에도 아래 여백을 줘 스크롤 끝을 맞춘다 */
   const foot = document.querySelector(".ce-ez3-set .ce-ez3-foot");
   const footH = foot ? foot.offsetHeight : 0;
