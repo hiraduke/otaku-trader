@@ -6131,38 +6131,92 @@ def t_fill_marker_gap_nxt_5853():
 
 
 def t_fills_pnl_col_width_6094():
-    print("\n[31] #6094·#6640·#6757 체결내역·미체결내역 열 — 손익 열 폭 · 모드 열 삭제 · 전략 열 맨 앞 · 1600px 이하 압축 CSS")
+    print("\n[31] #6094·#6640·#6757·#6830 체결내역·미체결내역 열 — 손익 열 폭 · 모드 열 삭제 · 전략 열 맨 앞 · 일시 `YYYY-MM-DD HH:MM` 전체 · 1800px 이하 압축 CSS")
     src = _read("web_dashboard.py")
     rf = src.split("function renderFills(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0]
     ru = src.split("function renderUnfilled(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0]
     mc = re.search(r"const cols = `<colgroup>(.*?)</colgroup>`", rf)
     widths = [float(x) for x in re.findall(r"width:([\d.]+)%", mc.group(1))] if mc else []
-    check("#6094·#6757 체결내역 colgroup 8열 합 100% · 손익 17% · 금액 16.5% · 전략 13.5% — 매도 실현손익(+6,547,123원) 수용 폭",
-          len(widths) == 8 and abs(sum(widths) - 100.0) < 0.01 and widths[7] >= 16 and widths[6] >= 15
-          and widths[0] >= 13,
+    check("#6094·#6757·#6830 체결내역 colgroup 8열 합 100% · 일시 17.2%(YYYY-MM-DD HH:MM) · 손익 15.3% · 금액 15.2% · 체결가 11.8% · 수량 7.6% · 구분 7.4% · 종목 13.5% · 전략 12%",
+          len(widths) == 8 and abs(sum(widths) - 100.0) < 0.01 and widths[1] >= 16.5 and widths[7] >= 15 and widths[6] >= 15
+          and widths[5] >= 11.5 and widths[4] >= 7 and widths[2] >= 7 and widths[0] >= 11.5 and widths[3] >= 13,
           str(widths))
     check("#6757 체결내역 모드 열 삭제 — 모드 배지(mode-chip)·modeChipShort 없음 · 모드 필터용 data-mode 유지 · 빈 행 colspan 8",
           "mode-chip" not in rf and "modeChipShort" not in rf and 'data-mode="${esc(fmd(f))}"' in rf
           and 'colspan="8"' in rf, "")
     check("#6094 매수 행 손익 `—` 표시는 그대로(의도된 설계) · 매도 행만 signedWon(f.pnl)",
           'f.side==="sell"?signedWon(f.pnl):"—"' in rf, "")
-    check("#6094·#6757 좁은 화면 CSS — 1600px 이하 체결내역·미체결내역 12px·좁은 여백(일자별 표 #retList 와 같은 방식) · 모드 배지 전용 규칙 제거",
-          "#fillTable .mode-chip" not in src and "#fillTable tbody td{font-size:12px}" in src
-          and "#unfTable tbody td{font-size:12px}" in src
-          and "@media (max-width:1600px){\n  #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}" in src, "")
-    # #6640·#6757: 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익
+    check("#6094·#6757·#6830 좁은 화면 CSS — 1800px 이하 체결내역·미체결내역 11px 본문·좁은 여백(일자별 표 #retList 와 같은 방식) · 모드 배지 전용 규칙 제거 · 1800px 이하 일시 칸 10px·자간 -.2px · 칩/배지 11px",
+          "#fillTable .mode-chip" not in src and "#fillTable tbody td{font-size:11px}" in src
+          and "#unfTable tbody td{font-size:11px}" in src
+          and "@media (max-width:1800px){\n  #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}" in src
+          and "#fillTable .fill-dt{font-size:10px;letter-spacing:-.2px}" in src
+          and "#fillTable .fill-dt{font-size:12px;font-variant-numeric:tabular-nums}" in src, "")
+    # #6830: 1440px(표 폭 434.7px)에서 8열을 수용하는 1800px 이하 체결내역 열 폭 재배분 — 합 100%
+    blk = src.split("@media (max-width:1800px){", 1)[1].split("\n}", 1)[0]
+    ovr = [float(x) for x in re.findall(r"#fillTable col:nth-child\(\d\)\{width:([\d.]+)%!important\}", blk)]
+    check("#6830 1800px 이하 체결내역 열 폭 재배분 — 8열 전부 지정·합 100% · 전략 10.4% · 일시 19.3% · 구분 6.8% · 종목 13.2% · 수량 7.3% · 체결가 12% · 금액 15.4% · 손익 15.6% · 전략 칩/구분 배지 11px·좁은 여백",
+          len(ovr) == 8 and abs(sum(ovr) - 100.0) < 0.01
+          and ovr == [10.4, 19.3, 6.8, 13.2, 7.3, 12.0, 15.4, 15.6]
+          and "#fillTable td .sb{font-size:11px;padding:0 1px;letter-spacing:0}" in blk
+          and "#fillTable td .badge{font-size:11px;padding:0 2px}" in blk,
+          f"ovr={ovr}")
+    # #6640·#6757·#6830: 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익
     hm = re.search(r"<thead><tr>(.*?)</tr></thead>", rf)
     hths = re.findall(r"<th[^>]*>(.*?)</th>", hm.group(1)) if hm else []
     order_keys = ['stratChip(f.strategy || rowStrategy(f.code, f.reason)',
-                  'title="${esc(fullTs)}"', 'esc(f.side_label)', 'esc(f.name||"—")',
+                  'class="c-ctr fill-dt" title="${esc(fullTs || String(f.trade_date || ""))}">${esc(dtTxt)}', 'esc(f.side_label)', 'esc(f.name||"—")',
                   '${n(f.qty)}주', '${won(f.price)}', '${won(f.amount)}', 'f.side==="sell"?signedWon(f.pnl):"—"']
     order_pos = [rf.find(k) for k in order_keys]
-    check("#6640·#6757 체결내역 열 순서 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익` (모드 열 없음) · colgroup 폭(13.5·8·8.5·15·8.5·13·16.5·17%) · 데이터 셀 순서 일치",
+    check("#6640·#6757·#6830 체결내역 열 순서 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익` (모드 열 없음) · colgroup 폭(12·17.2·7.4·13.5·7.6·11.8·15.2·15.3%) · 데이터 셀 순서 일치 · 일시는 fillDtFull 전체 표기",
           hths == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"]
-          and widths == [13.5, 8.0, 8.5, 15.0, 8.5, 13.0, 16.5, 17.0]
-          and all(p >= 0 for p in order_pos) and order_pos == sorted(order_pos),
+          and widths == [12.0, 17.2, 7.4, 13.5, 7.6, 11.8, 15.2, 15.3]
+          and all(p >= 0 for p in order_pos) and order_pos == sorted(order_pos)
+          and 'fillDtFull(f.ts, f.trade_date)' in rf and 'fillDtFull(o.ts, o.trade_date)' in ru
+          and 'fullTs.slice(11, 16)' not in rf and 'fullTs.slice(11, 16)' not in ru,
           f"ths={hths} widths={widths} pos={order_pos}")
-    # #6757: 미체결내역 — 모드 열 삭제 · 전략 열 맨 앞
+    # #6830: 일시 표기 — ts(ISO/YYYYMMDDHHMMSS) 우선 · 없으면 trade_date · 시각만 있으면 거래일과 합침 (JS 실행)
+    mfn = re.search(r"function fillDtFull\(ts, tradeDate\)\{", src)
+    fn_src = ""
+    if mfn:
+        s0 = mfn.start(); depth = 0
+        for i in range(s0, len(src)):
+            if src[i] == "{":
+                depth += 1
+            elif src[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    fn_src = src[s0:i + 1]; break
+    node = None
+    try:
+        import playwright
+        cand = os.path.join(os.path.dirname(playwright.__file__), "driver", "node")
+        if os.path.isfile(cand):
+            node = cand
+    except Exception:
+        pass
+    if not node:
+        node = shutil.which("node")
+    if node and fn_src:
+        cases = [
+            ["2026-12-30T08:10:12", ""], ["2026-12-21T14:10:00", "20261221"], ["08:10", "20261230"],
+            ["", "20261230"], ["20261230T081012", ""], ["2026-12-30 08:10:12", ""],
+            ["bad", ""], ["2026-12-03T00:05:00", ""],
+        ]
+        js = fn_src + "\nconst C=" + json.dumps(cases) + ";console.log(JSON.stringify(C.map(c => fillDtFull(c[0], c[1]))));"
+        try:
+            o = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=15)
+            got = json.loads(o.stdout.strip().splitlines()[-1]) if o.returncode == 0 and o.stdout.strip() else []
+        except Exception:
+            got = []
+        want = ["2026-12-30 08:10", "2026-12-21 14:10", "2026-12-30 08:10", "2026-12-30", "2026-12-30 08:10",
+                "2026-12-30 08:10", "", "2026-12-03 00:05"]
+        check("#6830 fillDtFull JS 실행 — ts(ISO·YYYYMMDDHHMMSS·공백 구분)에서 YYYY-MM-DD HH:MM · ts에 날짜 없으면 trade_date(YYYYMMDD)로 채움 · 시각만 있으면 거래일과 합침 · 날짜만 있으면 날짜만 · 잘못된 값은 빈 문자열 (연·월·일 오표기 0)",
+              got == want, f"got={got}")
+    else:
+        check("#6830 fillDtFull 정적 — ts 우선·trade_date 폴백·YYYY-MM-DD HH:MM 조립",
+              bool(fn_src) and 'tradeDate' in fn_src and "date} ${String(Number(hh)).padStart(2, \"0\")}:${mm}" in fn_src, "")
+    # #6757·#6830: 미체결내역 — 모드 열 삭제 · 전략 열 맨 앞 · 일시 21.4%
     mu = re.search(r"const cols = `<colgroup>(.*?)</colgroup>`", ru)
     uwidths = [float(x) for x in re.findall(r"width:([\d.]+)%", mu.group(1))] if mu else []
     hum = re.search(r"<thead><tr>(.*?)</tr></thead>", ru)
@@ -6171,10 +6225,10 @@ def t_fills_pnl_col_width_6094():
                    'title="${esc(tsTip)}"', '${side}', 'esc(o.name || "—")',
                    '${qtyTxt}', 'won(Math.round(Number(o.price) || 0))', 'unf-cancel']
     uorder_pos = [ru.find(k) for k in uorder_keys]
-    check("#6757 미체결내역 열 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 주문가 | 취소` (모드 열 없음) · colgroup 7열 합 100%(16·10·8·24·11·18·13%) · 데이터 셀 순서 일치 · 모드 배지 없음 · data-mode 유지 · 빈 행 colspan 7",
+    check("#6757·#6830 미체결내역 열 — 헤더 `전략 | 일시 | 구분 | 종목 | 수량 | 주문가 | 취소` (모드 열 없음) · colgroup 7열 합 100% · 일시 23.4%(YYYY-MM-DD HH:MM) · 종목 22.2% · 주문가 15.6% · 취소 9.9% · 데이터 셀 순서 일치 · 모드 배지 없음 · data-mode 유지 · 빈 행 colspan 7",
           huths == ["전략", "일시", "구분", "종목", "수량", "주문가", "취소"]
           and len(uwidths) == 7 and abs(sum(uwidths) - 100.0) < 0.01
-          and uwidths == [16.0, 10.0, 8.0, 24.0, 11.0, 18.0, 13.0]
+          and uwidths == [15.0, 23.4, 6.6, 22.2, 7.3, 15.6, 9.9]
           and all(p >= 0 for p in uorder_pos) and uorder_pos == sorted(uorder_pos)
           and "mode-chip" not in ru and "modeChipShort" not in ru and "modeChipLabel" not in ru
           and 'data-mode="${esc(md)}"' in ru and 'colspan="7"' in ru,

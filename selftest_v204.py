@@ -7109,10 +7109,15 @@ def t_ux_upgrade():
             [...tbl.querySelectorAll('tbody tr')].forEach(tr => { const rs=[...tr.children].map(td=>td.getBoundingClientRect());
               for (let i=1;i<rs.length;i++) if (rs[i].left < rs[i-1].right - 0.5) overlaps.push(i); });
             const pnlTd = [...tbl.querySelectorAll('tbody tr')].map(tr => tr.lastElementChild).find(td => td && td.innerText.indexOf('6,547,123') >= 0);
+            const dtTd = tbl.querySelector('tbody tr:first-child td:nth-child(2)');
             const res = {n: out.length, allEllipsis: out.every(c => c.ov === 'hidden' && c.to === 'ellipsis' && c.ws === 'nowrap'),
                          overlaps, tableFits: tbl.scrollWidth <= wrap.clientWidth + 1, cols: tbl.querySelectorAll('colgroup col').length,
                          pnlFit: !!pnlTd && pnlTd.scrollWidth <= pnlTd.clientWidth + 0.5,
                          pnlW: pnlTd ? [pnlTd.clientWidth, pnlTd.scrollWidth] : null,
+                         dtTxt: dtTd ? dtTd.innerText.trim() : '', dtFit: !!dtTd && dtTd.scrollWidth <= dtTd.clientWidth + 0.5,
+                         dtW: dtTd ? [dtTd.clientWidth, dtTd.scrollWidth] : null,
+                         dtWS: dtTd ? getComputedStyle(dtTd).whiteSpace : '', dtTitle: dtTd ? dtTd.title : '',
+                         dtH: dtTd ? dtTd.getBoundingClientRect().height : 0,
                          modeChipTxt: [...tbl.querySelectorAll('tbody .mode-chip')].map(x => (x.innerText || '').trim()),
                          rowModes: [...tbl.querySelectorAll('tbody tr.fill-tr')].map(x => x.dataset.mode),
                          ths: [...tbl.querySelectorAll('thead th')].map(x => x.innerText.trim()),
@@ -7129,11 +7134,16 @@ def t_ux_upgrade():
         check("#6094 → #6757 체결내역 손익 열 폭 — 매도 실현손익 `+6,547,123원` 말줄임 없음(td.scrollWidth <= clientWidth) · 매수 `—` 유지 · 모드 열 삭제(모드 배지 0 · 행 data-mode 유지)",
               fill_tbl.get("pnlFit") and fill_tbl.get("modeChipTxt") == [] and fill_tbl.get("rowModes") == ["dry", "dry", "dry"],
               str({k: fill_tbl.get(k) for k in ("pnlFit", "pnlW", "modeChipTxt", "rowModes")})[:200])
-        check("#6640·#6757 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익 (모드 열 없음) · 첫 행 셀도 전략 배지 → 일시(시:분) 순",
+        check("#6640·#6757 체결내역 열 순서 — 전략 | 일시 | 구분 | 종목 | 수량 | 체결가 | 금액 | 손익 (모드 열 없음) · 첫 행 셀도 전략 배지 → 일시 순",
               fill_tbl.get("ths") == ["전략", "일시", "구분", "종목", "수량", "체결가", "금액", "손익"]
               and fill_tbl.get("firstRowChips") == {"mode": False, "strat": True}
-              and len(fill_tbl.get("firstRow") or []) == 8 and len(fill_tbl["firstRow"][1]) == 5 and ":" in fill_tbl["firstRow"][1],
+              and len(fill_tbl.get("firstRow") or []) == 8,
               str({k: fill_tbl.get(k) for k in ("ths", "firstRow", "firstRowChips")})[:300])
+        check("#6830 체결내역 일시 열 `YYYY-MM-DD HH:MM` 전체 표기 — 첫 행 `2026-12-21 14:10`(ts의 날짜+시각) · 16자 한 줄(nowrap) · 칸 잘림 없음(scrollWidth <= clientWidth) · title에 원본 timestamp",
+              fill_tbl.get("dtTxt") == "2026-12-21 14:10" and re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", fill_tbl.get("dtTxt") or "")
+              and fill_tbl.get("dtFit") and fill_tbl.get("dtWS") == "nowrap" and fill_tbl.get("dtTitle") == "2026-12-21 14:10:00"
+              and 14 <= fill_tbl.get("dtH", 0) <= 40,
+              str({k: fill_tbl.get(k) for k in ("dtTxt", "dtFit", "dtW", "dtWS", "dtTitle", "dtH")})[:240])
         # --- #2951~#2957 RSI 70↑ 과매수(앰버) · 30↓ 과매도(시안) 채움 + 지표 설정에서 기준값 변경
         rsi_cfg = pg.evaluate("""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -16169,11 +16179,14 @@ def t_unfilled_tab_6081_ui():
                   and res["badgeAll"] == "3" and res["visible"] is True and res["tabClip"] is False
                   and res["ths"] == ["전략", "일시", "구분", "종목", "수량", "주문가", "취소"]
                   and all(x == "center" for x in res["thAlign"])
-                  and res["rows"] == [["수동", "08:12", "매수", "실리콘투", "30주", "13,750원", "취소"],
-                                       ["수동", "08:10", "매수", "해성에어로보틱스", "10주", "10,200원", "취소"],
-                                       ["이평선 이탈 매도", "08:05", "매도", "클로봇", "12주", "71,500원", "취소"]]
+                  and res["rows"] == [["수동", "2026-12-30 08:12", "매수", "실리콘투", "30주", "13,750원", "취소"],
+                                       ["수동", "2026-12-30 08:10", "매수", "해성에어로보틱스", "10주", "10,200원", "취소"],
+                                       ["이평선 이탈 매도", "2026-12-30 08:05", "매도", "클로봇", "12주", "71,500원", "취소"]]
                   and res["tdAlign"] == ["center", "center", "center", "left", "right", "right", "center"]
                   and res["clip"] == [], str(res)[:420])
+            check(f"#6830 미체결내역({vw}px) 일시 열 `YYYY-MM-DD HH:MM` 전체 표기 — ts의 날짜+시각(2026-12-30 08:12 등) · 16자 한 줄 · 잘림 0 · 날짜 빠진 ts는 trade_date로 안전 표기",
+                  all(len(r[1]) == 16 for r in res["rows"]) and all(":" in r[1] and r[1].startswith("2026-12-30 ") for r in res["rows"])
+                  and res["clip"] == [], str([r[1] for r in res["rows"]]))
             check(f"#6081 실화면({vw}px) — 모드 필터(실전→0건 빈 상태 '미체결 주문 없음' · 가상→2건만) · 전체 필터와 같은 규칙으로 배지·목록 연동",
                   res["empty"] == {"badge": "0", "txt": "미체결 주문 없음", "rows": 0}
                   and res["dry"] == {"badge": "2", "rows": 2, "modes": ["dry", "dry"]}, str({"empty": res["empty"], "dry": res["dry"]})[:300])

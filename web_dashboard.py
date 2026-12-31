@@ -15940,12 +15940,28 @@ table.dt th.th-sell .ts-short{display:none}
 .log-panel>.log-filters .log-mode-sel option[value="real"]{color:#d9949c}
 .log-panel>.log-filters .log-side-sel option[value="buy"]{color:#f07c86}
 .log-panel>.log-filters .log-side-sel option[value="sell"]{color:#6ea8f5}
-/* #6094·#6757 체결내역·미체결내역 손익/열 폭 — 1600px 이하는 일자별 표(#retList)처럼 12px·좁은 여백으로 열을 수용 (모드 열 삭제 후 체결내역 8열·미체결내역 7열) */
-@media (max-width:1600px){
+/* #6094·#6757·#6830 체결내역·미체결내역 손익/열 폭 — 1800px 이하는 일자별 표(#retList)처럼 12px·좁은 여백으로 열을 수용 (모드 열 삭제 후 체결내역 8열·미체결내역 7열)
+   #6830: 일시 열 `YYYY-MM-DD HH:MM`(16자) 전체 표기 — 1800px 이하는 본문 11px·일시 칸 10px(자간 -0.2px)·칩/배지 11px로 좁혀 8열을 수용하고,
+   1801px 이상은 본문 13px에 일시 칸만 12px로 17.2% 폭에 들어오게 한다. */
+#fillTable .fill-dt{font-size:12px;font-variant-numeric:tabular-nums}
+#unfTable .fill-dt{font-variant-numeric:tabular-nums}
+@media (max-width:1800px){
   #fillTable th,#fillTable td{padding-left:1px;padding-right:1px}
-  #fillTable tbody td{font-size:12px}
+  #fillTable tbody td{font-size:11px}
+  #fillTable .fill-dt{font-size:10px;letter-spacing:-.2px}
+  /* 1440px 표 폭 434.7px 실측 — 일시 10px·11px 본문으로 8열을 수용, 칩·배지도 11px·좁은 여백 */
+  #fillTable td .sb{font-size:11px;padding:0 1px;letter-spacing:0}
+  #fillTable td .badge{font-size:11px;padding:0 2px}
+  #fillTable col:nth-child(1){width:10.4%!important}
+  #fillTable col:nth-child(2){width:19.3%!important}
+  #fillTable col:nth-child(3){width:6.8%!important}
+  #fillTable col:nth-child(4){width:13.2%!important}
+  #fillTable col:nth-child(5){width:7.3%!important}
+  #fillTable col:nth-child(6){width:12%!important}
+  #fillTable col:nth-child(7){width:15.4%!important}
+  #fillTable col:nth-child(8){width:15.6%!important}
   #unfTable th,#unfTable td{padding-left:2px;padding-right:2px}
-  #unfTable tbody td{font-size:12px}
+  #unfTable tbody td{font-size:11px}
 }
 /* #4622 차트 호버 조건식 — 헤더 1줄 + [A]/[B]/[C]/[D] 1줄 1조건 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 */
 .ce-chart-hover .ce-cond-row{margin-top:2px}
@@ -17949,6 +17965,35 @@ async function clearWatchlistSection(strategy){
 function normalize_symbol_strategy_js(v){ return String(v || "").toLowerCase() === "scalp" ? "scalp" : "swing"; }
 document.querySelectorAll("[data-wl-clear]").forEach(b => { b.onclick = (ev) => { ev.stopPropagation(); clearWatchlistSection(b.dataset.wlClear); }; });
 
+/* #6830: 체결·미체결 표 `일시` 열 — `YYYY-MM-DD HH:MM` 전체 표기.
+   날짜는 ts(체결·주문 기록의 ISO `2026-12-30T08:10:12` 또는 `YYYYMMDDHHMMSS`)를 먼저 쓰고, 없으면 trade_date(YYYYMMDD)로 채운다.
+   ts 에 날짜 없이 시각만 있으면(예: `08:10`) 거래일과 합친다. 시각이 없으면 날짜만, 날짜도 없으면 빈 문자열. */
+function fillDtFull(ts, tradeDate){
+  const raw = String(ts || "").trim();
+  const pick = (s) => {
+    const y = s.slice(0, 4), mo = s.slice(4, 6), d = s.slice(6, 8);
+    const mi = Number(mo), di = Number(d);
+    return (mi >= 1 && mi <= 12 && di >= 1 && di <= 31) ? `${y}-${mo}-${d}` : "";
+  };
+  let date = "", rest = raw;
+  const m = raw.match(/^((?:19|20)\d{2})[-./]?(\d{2})[-./]?(\d{2})/);
+  if (m){ date = pick(m[1] + m[2] + m[3]); rest = raw.slice(m[0].length); }
+  if (!date){
+    const td = String(tradeDate || "").replace(/\D/g, "");
+    if (td.length >= 8) date = pick(td);
+  }
+  if (!date) return "";
+  let hh = "", mm = "";
+  const hm = rest.match(/(\d{1,2}):(\d{2})/);
+  if (hm){ hh = hm[1]; mm = hm[2]; }
+  else {
+    const dg = rest.replace(/\D/g, "");
+    if (dg.length >= 4){ hh = dg.slice(0, 2); mm = dg.slice(2, 4); }
+  }
+  if (hh !== "" && Number(hh) >= 0 && Number(hh) < 24 && Number(mm) >= 0 && Number(mm) < 60)
+    return `${date} ${String(Number(hh)).padStart(2, "0")}:${mm}`;
+  return date;
+}
 function renderFills(s){
   // #2458·#2459: 체결내역도 통일 표 형식(<th> 중앙 · 문자 좌측 · 숫자 우측) · §14 모드 칸(색 배지) + 모드 필터
   const rows = tblRowsFor(s, "fills");
@@ -17959,7 +18004,9 @@ function renderFills(s){
   // 체결내역 열 폭 — 일시·종목·금액 칸이 서로 겹치지 않게 고정 폭 비율 + 말줄임
   // #6094: 손익 17%(금액 16.5%) — 매도 실현손익(+6,547,123원)이 1440px·1920px 모두에서 말줄임 없이 보이게
   // #6757: 모드(7.5%) 삭제분을 전략(6% → 13.5%)으로 — 합계 100%
-  const cols = `<colgroup><col style="width:13.5%"><col style="width:8%"><col style="width:8.5%"><col style="width:15%"><col style="width:8.5%"><col style="width:13%"><col style="width:16.5%"><col style="width:17%"></colgroup>`;
+  // #6830: 일시 8% → 17.2% (`YYYY-MM-DD HH:MM` 16자·1801px 이상 12px) — 1801px 표 폭 578px 실측 기준
+  //        손익 15.3%·금액 15.2%·체결가 11.8%·수량 7.6%·구분 7.4%·종목 13.5%·전략 12% — 1800px 이하에서는 미디어 쿼리에서 재배분 (합계 100%)
+  const cols = `<colgroup><col style="width:12%"><col style="width:17.2%"><col style="width:7.4%"><col style="width:13.5%"><col style="width:7.6%"><col style="width:11.8%"><col style="width:15.2%"><col style="width:15.3%"></colgroup>`;
   if (!rows.length){
     wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="8">체결 내역이 없습니다.</td></tr></tbody></table>`;
     return;
@@ -17967,10 +18014,10 @@ function renderFills(s){
   const fmd = f => normMode(f.mode || (s && s.mode) || "dry");
   wrap.innerHTML = `<table class="dt dock-table" id="fillTable">${cols}${head}<tbody>` + rows.map(f => {
     const fullTs = String(f.ts || "").replace("T", " ");
-    const ts = fullTs.length >= 16 ? fullTs.slice(11, 16) : fullTs.slice(5, 16);
+    const dtTxt = fillDtFull(f.ts, f.trade_date);
     return `<tr class="fill-tr clickable" data-code="${esc(f.code)}" data-mode="${esc(fmd(f))}" title="${esc(f.reason)}">
       <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"))}</td>
-      <td class="c-ctr" title="${esc(fullTs)}">${esc(ts)}</td>
+      <td class="c-ctr fill-dt" title="${esc(fullTs || String(f.trade_date || ""))}">${esc(dtTxt)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
       <td class="l"><b>${esc(f.name||"—")}</b></td>
       <td class="num">${n(f.qty)}주</td>
@@ -17992,8 +18039,10 @@ function renderUnfilled(s){
   const us = $("unfSub"); if (us) us.textContent = midCntText(rows.length);
   const wrap = $("unfWrap"); if (!wrap) return;
   // #6757: 모드 열 삭제 · 전략 열을 맨 앞으로 — 전략 | 일시 | 구분 | 종목 | 수량 | 주문가 | 취소 (합계 100%)
+  // #6830: 일시 10% → 23.4% (`YYYY-MM-DD HH:MM` 16자) — 종목 24% → 22.2% · 주문가 18% → 15.6% · 취소 13% → 9.9% · 전략 16% → 15% · 수량 11% → 7.3% · 구분 8% → 6.6% (합계 100%)
+  //        1800px 이하는 본문 11px — CI(리눅스 Liberation)에서도 1440px에 전부 들어오는 폭
   const head = `<thead><tr><th class="c-ctr">전략</th><th class="c-ctr">일시</th><th class="c-ctr">구분</th><th>종목</th><th class="num">수량</th><th class="num">주문가</th><th class="c-ctr">취소</th></tr></thead>`;
-  const cols = `<colgroup><col style="width:16%"><col style="width:10%"><col style="width:8%"><col style="width:24%"><col style="width:11%"><col style="width:18%"><col style="width:13%"></colgroup>`;
+  const cols = `<colgroup><col style="width:15%"><col style="width:23.4%"><col style="width:6.6%"><col style="width:22.2%"><col style="width:7.3%"><col style="width:15.6%"><col style="width:9.9%"></colgroup>`;
   if (!rows.length){
     wrap.innerHTML = `<table class="dt dock-table" id="unfTable">${cols}${head}<tbody><tr class="empty-row"><td colspan="7">미체결 주문 없음</td></tr></tbody></table>`;
     return;
@@ -18002,8 +18051,8 @@ function renderUnfilled(s){
   wrap.innerHTML = `<table class="dt dock-table" id="unfTable">${cols}${head}<tbody>` + rows.map(o => {
     const md = umd(o);
     const fullTs = String(o.ts || "").replace("T", " ");
-    const ts = fullTs.length >= 16 ? fullTs.slice(11, 16) : "";
-    const tsTip = fullTs.length >= 19 ? fullTs.slice(11, 19) : (ts || String(o.trade_date || ""));
+    const dtTxt = fillDtFull(o.ts, o.trade_date);
+    const tsTip = fullTs.length >= 19 ? fullTs.slice(11, 19) : (fullTs || String(o.trade_date || ""));
     const isSell = String(o.side || "").toLowerCase() === "sell";
     const side = `<span style="color:${isSell ? "#9db2c8" : "#d4909c"}">${isSell ? "매도" : "매수"}</span>`;
     const rem = Math.max(0, Number(o.remaining != null ? o.remaining : o.qty) || 0);
@@ -18012,7 +18061,7 @@ function renderUnfilled(s){
                  `주문 ${n(o.qty)}주`, (Number(o.filled) > 0 ? `체결 ${n(o.filled)}주` : ""), `잔량 ${n(rem)}주`].filter(Boolean).join(" · ");
     return `<tr class="unf-tr" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="${esc(tip)}">
       <td class="c-ctr">${stratChip(o.strategy || rowStrategy(o.code, o.note), o.strategy_name || strategyNameFor(o, o.side, o.strategy === "scalp" ? "scalp" : "swing"), (isSell ? "매도 전략" : "매수 전략"))}</td>
-      <td class="c-ctr" title="${esc(tsTip)}">${esc(ts || "—")}</td>
+      <td class="c-ctr fill-dt" title="${esc(tsTip)}">${esc(dtTxt || "—")}</td>
       <td class="c-ctr">${side}</td>
       <td class="l"><b>${esc(o.name || "—")}</b></td>
       <td class="num" title="${esc(tip)}">${qtyTxt}</td>
