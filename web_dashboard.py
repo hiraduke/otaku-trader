@@ -10530,6 +10530,7 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .wl-search-row{display:flex;gap:4px;align-items:center}
 .wl-search-row input{flex:1;min-width:0;padding:4px 6px;font-size:12px}
 .wl-search-row .wl-sf-add{flex:0 0 auto;min-width:26px;padding:0 6px;line-height:1.5}
+.wl-search-row .wl-sf-add.on{background:#33465e;color:#fff;border-color:#43566d}
 .wl-results{max-height:176px;overflow-y:auto;margin-top:3px;border:1px solid var(--line);border-radius:4px;background:#0d1117}
 .wl-results:empty{display:none}
 .wl-item{display:flex;align-items:center;gap:6px;padding:4px 6px;cursor:pointer;border-bottom:1px solid #171c23;line-height:1.3}
@@ -13468,7 +13469,7 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
       <div class="wl-search" id="wlSearch">
         <div class="wl-search-row">
           <input type="text" id="wlQuery" placeholder="종목명 한 글자 (예: 삼성)" autocomplete="off" spellcheck="false">
-          <button type="button" class="btn ghost xs wl-sf-add" id="btnStockFinderWl" title="종목 찾기 — 검색 조건으로 종목 찾기">+</button>
+          <button type="button" class="btn ghost xs wl-sf-add" id="btnStockFinderWl" title="종목 찾기 — 검색 조건으로 종목 찾기" aria-expanded="false" aria-controls="stockFinderMask">+</button>
         </div>
         <div class="wl-results" id="wlResults"></div>
       </div>
@@ -33025,10 +33026,19 @@ async function sfDeleteCond(){
 }
 function sfSyncEdgeToggle(){
   /* #6036·#6038 관심종목 경계선 클릭 핸들 — 검색 패널 열림/닫힘 상태 표시 */
-  const e = $("sfEdgeToggle"); if (!e) return;
-  e.classList.toggle("on", !!SF.open);
-  e.setAttribute("aria-expanded", SF.open ? "true" : "false");
-  e.title = SF.open ? "종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 닫기" : "종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 열기";
+  const e = $("sfEdgeToggle"); if (e){
+    e.classList.toggle("on", !!SF.open);
+    e.setAttribute("aria-expanded", SF.open ? "true" : "false");
+    e.title = SF.open ? "종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 닫기" : "종목 찾기 — 관심종목 경계선 클릭으로 검색 패널 열기";
+  }
+  sfSyncWlAdd();
+}
+function sfSyncWlAdd(){
+  /* #6906 관심종목 검색창 「+」 버튼 — 검색 패널이 열려 있으면 누를 때 접히도록 상태 표시 */
+  const w = $("btnStockFinderWl"); if (!w) return;
+  w.classList.toggle("on", !!SF.open);
+  w.setAttribute("aria-expanded", SF.open ? "true" : "false");
+  w.title = SF.open ? "종목 찾기 — 검색 패널 접기" : "종목 찾기 — 검색 조건으로 종목 찾기";
 }
 function sfPlacePanel(){
   // #4993 관심종목/후보종목 패널(.col-left) 바로 오른쪽 경계에 #stockFinderMask 를 붙인다 (mask 가 왼쪽 경계 → .sf-modal 이 왼쪽으로 빠진 자리에서 우측으로 슬라이딩)
@@ -33086,7 +33096,7 @@ function sfSetTab(tab){
 }
 (function sfBind(){
   const b = $("btnStockFinder"); if (b) b.onclick = () => sfOpen();
-  const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();
+  const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => { if (SF.open) sfClose(); else sfOpen(); };
   const edge = $("sfEdgeToggle"); if (edge) edge.onclick = () => { if (SF.open) sfClose(); else sfOpen(); };
   if ($("stockFinderMask")) $("stockFinderMask").addEventListener("click", (e) => { if (e.target === $("stockFinderMask")) sfClose(); });
   sfPlacePanel();

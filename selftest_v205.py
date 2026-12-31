@@ -2451,10 +2451,16 @@ def t_stock_finder_search():
     check("종목 검색칸 옆 「+」 버튼 — id=btnStockFinder (chQuery 바로 뒤)",
           'id="chQuery"' in html and html.index('id="chQuery"') < html.index('id="btnStockFinder"')
           and 'id="btnStockFinder"' in html and '종목 찾기' in html[html.index('id="btnStockFinder"') - 160:html.index('id="btnStockFinder"')], "")
-    check("#4822 좌측 관심종목 검색창 우측 「+」 — id=btnStockFinderWl (wlQuery 바로 뒤) · 차트 헤더 + 유지 · 둘 다 sfOpen 연결",
+    check("#4822·#6906 좌측 관심종목 검색창 우측 「+」 — id=btnStockFinderWl (wlQuery 바로 뒤) · 차트 헤더 + 유지 · 관심종목 + 는 SF.open 이면 sfClose / 아니면 sfOpen 토글 · aria-expanded·on·title 동기화(sfSyncWlAdd)",
           'id="wlQuery"' in html and html.index('id="wlQuery"') < html.index('id="btnStockFinderWl"')
           and 'id="btnStockFinderWl"' in html and 'id="btnStockFinder"' in html
-          and 'const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => sfOpen();' in src, "")
+          and 'id="btnStockFinderWl" title="종목 찾기 — 검색 조건으로 종목 찾기" aria-expanded="false" aria-controls="stockFinderMask">+' in html
+          and 'const b = $("btnStockFinder"); if (b) b.onclick = () => sfOpen();' in src
+          and 'const bw = $("btnStockFinderWl"); if (bw) bw.onclick = () => { if (SF.open) sfClose(); else sfOpen(); };' in src
+          and 'function sfSyncWlAdd(){' in src
+          and 'w.setAttribute("aria-expanded", SF.open ? "true" : "false");' in src
+          and 'sfSyncWlAdd();' in src
+          and '.wl-search-row .wl-sf-add.on{background:#33465e;color:#fff;border-color:#43566d}' in src, "")
     check("#6039 「종목 찾기」 창 — 제목 없음(aria-label) · 탭 「검색」만 남김(경고·일일 추천·준비 중 제거) · 상단 닫기 × 제거 · 경계선 클릭 핸들 #sfEdgeToggle · role=dialog",
           'id="stockFinderMask"' in html and 'aria-label="종목 찾기"' in html
           and 'id="sfTitle"' not in html
