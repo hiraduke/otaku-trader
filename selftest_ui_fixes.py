@@ -10961,7 +10961,7 @@ def t26_markers_vertical_6296():
               and sum(1 for d in main_m["dotsN"] if d[2] == "#ef4444") == 2 and sum(1 for d in main_m["dotsN"] if d[2] == "#3b82f6") == 2
               and main_m["dotR"] == 4.2 and main_m["triH"] == 6.0,
               str({k: main_m.get(k) for k in ("dots", "tris", "lines", "cnts", "dotR", "triH", "dotsN")})[:420])
-        check("#6296~#6313 실화면(1440) 호버 창 2종 — 원형 체결점 ● 호버 = `매도 신호 4건`/`매수 신호 3건` 목록 창(시간순·전략/조건·체결가·상태, #chHover 숨김 · 차트 안 클램프) · 삼각형 ▼ 호버 = 표 창(제목 `매도` · 시각|조건|체결가|주문|체결|남음 · 4행)",
+        check("#6296~#6313 → #6675~#6679 실화면(1440) 호버 창 2종 — 원형 체결점 ● 호버 = `매도 신호 4건`/`매수 신호 3건` 목록 창(시간순·전략/비고·체결가·상태, #chHover 숨김 · 차트 안 클램프) · 삼각형 ▼ 호버 = 표 창(제목 `매도` · 시각|체결가|주문|체결|남음|비고 · 4행)",
               main_m["sellPoint"].get("side") == "sell" and main_m["sellPoint"].get("kind") == "dot"
               and main_m["sellPoint"].get("cls") == "ch-marker-bubble point sell" and main_m["sellPoint"].get("hidden") is False
               and main_m["sellPoint"].get("hvHidden") is True and main_m["sellPoint"].get("inBox") is True
@@ -10972,7 +10972,7 @@ def t26_markers_vertical_6296():
               and main_m["buyPoint"].get("cls") == "ch-marker-bubble point buy" and "매수 신호 3건" in main_m["buyPoint"].get("txt", "")
               and main_m["sellTri"].get("kind") == "tri" and main_m["sellTri"].get("cls") == "ch-marker-bubble tri sell"
               and main_m["sellTri"].get("title", "").strip() == "매도" and main_m["sellTri"].get("rows") == 4
-              and main_m["sellTri"].get("head") == ["시각", "조건", "체결가", "주문", "체결", "남음"]
+              and main_m["sellTri"].get("head") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
               and "09:52" in main_m["sellTri"].get("txt", "") and "10:05" in main_m["sellTri"].get("txt", ""),
               str({k: main_m.get(k) for k in ("sellPoint", "sellTri", "buyPoint")})[:520])
         # 팝업 차트 (?popout=chart) — 같은 마커·같은 호버 창
@@ -11016,41 +11016,52 @@ def t26_markers_vertical_6296():
 
 
 def t27_marker_bubble_cond_6568():
-    print("\n[27] #6568·#6569·#6573·#6587 마커 정보창 `조건` 열 — 배지·상세 중복 제거 · `가상` 표기 정규화 · 글자 축소/가로 확장 · MANUAL 체결 집계 보정")
+    print("\n[27] #6648~#6679 마커 정보창 `비고` — 열 순서 시각|체결가|주문|체결|남음|비고 · 일반 체결 `체결` · 정정 체결 `00 호가 > 00 호가` · 체결 일시 날짜(ts) 표시")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#6568·#6569 static — chMarkerCondText: 배지(전략명)와 겹치는 앞머리 `수동 매수/매도` + 괄호 제거 · 가상 연습 원장의 옛 `모의·대시보드` → `가상·대시보드` · 점 목록·삼각형 표 양쪽 공용",
-          "function chMarkerCondText(it, sname){" in src
-          and 'raw.replace(/\\(\\s*모의\\s*·\\s*대시보드/, "(가상·대시보드")' in src
-          and "const cond = chMarkerCondText(t, sname);" in src
-          and "const cond = chMarkerCondText(it, sname);" in src
-          and "const label = cond ? (sname + \" · \" + cond) : sname;" in src
-          and "const condTxt = cond ? (sname + \" \" + cond) : sname;" in src
-          and '${cond ? ` ${esc(cond)}` : ""}</td>' in src, "")
-    check("#6569 static — 가상 연습 수동 체결·미체결 사유(생성 3곳)의 옛 `모의·대시보드` → `가상·대시보드` (서버 원장 호환은 화면 정규화)",
-          '수동 매수(가상·대시보드·{fill_kind} {level_desc})' in src
-          and '수동 매도(가상·대시보드·{fill_kind} {level_desc})' in src
-          and '수동 {side_lbl}(가상·대시보드, 지정가)' in src
-          and '수동 매수(모의·대시보드·' not in src and '수동 매도(모의·대시보드·' not in src
-          and '모의·대시보드, 지정가)' not in src, "")
-    check("#6573 static — 마커 정보창 글자 축소(11px · 제목 11.5 · th 10.5) · 가로 확장(min 260 · max 680/100%-12 · 조건 열 360px) · #182 --panel 배경 유지 · 12px 최소 규칙 예외",
+    bub_js = src[src.index("function chMarkerTsShort(it){"):src.index("function paintChartInfo(")]
+    check("#6675~#6679 static — 삼각형 마커 표: `조건` 열 → `비고` 로 이름 변경·`남음` 뒤로 이동 · 헤더 `시각|체결가|주문|체결|남음|비고` · 비고는 `체결` / `00 호가 > 00 호가` / 옛 원장 `정정`",
+          "function chMarkerNoteText(it){" in src
+          and '<th>시각</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th><th>비고</th>' in src
+          and 'return "체결";' in src and 'return "정정";' in src
+          and 'if (m) return `${m[1]} 호가 > ${m[2]} 호가`;' in src
+          and "chMarkerCondText" not in src
+          and "const note = chMarkerNoteText(it);" in src
+          and "const note = chMarkerNoteText(t);" in src
+          and 'const isManual = /수동|외부/.test(String(it.reason || ""));' in src
+          and '`<td class="l" title="${esc(noteTxt)}">${noteHtml}</td>`' in src,
+          "")
+    check("#6648~#6651 static — `대시보드`·`가상·대시보드·`·`1호가 …×…`·`[수동 매수/매도]` 배지 중복을 마커 정보창에서 제거 — 비고 칸은 사유 원문(reason)을 그대로 출력하지 않는다 · 수동 체결은 배지 없이 비고만 · 자동 전략 체결만 전략명 배지 유지",
+          "esc(it.reason" not in bub_js and "${esc(cond)}" not in bub_js and "condTxt" not in bub_js
+          and 'const noteHtml = isManual ? esc(note)' in src
+          and '`<span class="cb-strat" title="전략">${esc(sname)}</span>${note ? ` ${esc(note)}` : ""}`' in src,
+          "")
+    check("#6670 static — 삼각형 마커 시각: 봉 날짜(`date`) 대신 실제 체결 `ts` 날짜(MM/DD)를 먼저 쓰고 `fill_date`(체결 거래일) → 봉 `date` 순 폴백 · build_chart item 에 fill_date 포함",
+          "function chMarkerTsShort(it){" in src
+          and "const dm = tsRaw.match(/^(\\d{4})[-/. ]?(\\d{2})[-/. ]?(\\d{2})/);" in src
+          and "(it.fill_date || it.date)" in src
+          and '"date": d, "fill_date": d,' in src,
+          "")
+    check("#6648~#6651 static — 마커 정보창 `.ch-marker-bubble` CSS 유지(#182 --panel · 11px · #6573 가로 확장) + 비고 칸 폭 360→220px 슬림",
           ".ch-marker-bubble{position:absolute;z-index:11;min-width:260px;max-width:min(680px,calc(100% - 12px));background:rgba(20,24,29,.95);" in src
-          and "border-radius:6px;padding:6px 9px;font-size:11px;" in src
-          and ".ch-marker-bubble .cb-title{display:flex;align-items:center;gap:5px;font-size:11.5px;" in src
-          and ".ch-marker-bubble td.l{text-align:left;max-width:360px;overflow:hidden;text-overflow:ellipsis}" in src
+          and ".ch-marker-bubble{position:absolute;z-index:11;min-width:260px;max-width:min(680px,calc(100% - 12px));background:rgba(20,24,29,.95);border:1px solid rgba(148,163,184,.36);border-radius:6px;padding:6px 9px;font-size:11px;" in src
+          and ".ch-marker-bubble td.l{text-align:left;max-width:220px;overflow:hidden;text-overflow:ellipsis}" in src
           and ".ch-marker-bubble .cb-strat,.ch-marker-bubble th,.ch-marker-bubble td{font-size:11px}" in src
           and ".ch-marker-bubble .cb-strat,.ch-marker-bubble th,.ch-marker-bubble td{font-size:12px}" not in src, "")
-    check("#6587 static — build_chart: 주문 표(orders)에 없는 odno(공용 `MANUAL` 표식 등)는 체결 합산 대신 자기 수량(주문=체결·남음 0)",
-          "if _od and _od not in ord_qty:" in src and "_fq = _int(f.get(\"qty\"))" in src,
+    check("#6665~#6666 static — 미체결 정정 체결 사유: `_modify_dry_pending()` 만 `정정 체결 {전}호가 > {후}호가` 생성 · 호가체결(즉시 주문) / 미체결 체결(자동 도달) / 정정 체결(정정 즉시) 3갈래 구분 유지",
+          'fill_kind="호가체결"' in src and 'fill_kind="미체결 체결"' in src
+          and '_mod_kind = "정정 체결"' in src
+          and '_mod_kind = f"정정 체결 {old_price:,}호가 > {new_price:,}호가"' in src
+          and 'fill_kind="미체결 정정 체결"' not in src,
           "")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:  # noqa: BLE001
-        check("Playwright 사용 가능(#6568)", False, f"{type(e).__name__}: {e}")
+        check("Playwright 사용 가능(#6672)", False, f"{type(e).__name__}: {e}")
         return
     try:
         httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
     except Exception as e:  # noqa: BLE001
-        check("로컬 대시보드 서버 기동(#6568)", False, f"{type(e).__name__}: {e}")
+        check("로컬 대시보드 서버 기동(#6672)", False, f"{type(e).__name__}: {e}")
         return
     base = f"http://127.0.0.1:{port}"
     run_dir = os.path.join(WORK, "run")
@@ -11058,17 +11069,26 @@ def t27_marker_bubble_cond_6568():
     bars = _make_chart_bars(base=25600)
     rows = []
 
-    def add(i, side, price, qty, reason, od, hm, pnl=0):
-        rows.append((f"{bars[i]['d']}T{hm}", bars[i]["d"], "005930", "삼성전자", side, qty, round(price), round(price) * qty,
+    def add(i, side, price, qty, reason, od, hm, pnl=0, ts=None, td=None):
+        d = bars[i]["d"]
+        rows.append((ts or f"{d}T{hm}", td or d, "005930", "삼성전자", side, qty, round(price), round(price) * qty,
                      30, 0, pnl, reason, od, "dry"))
-    # 매도 — 대표 캡처 att 1200 재현: 옛 표기(모의) + 배지 중복 + 말줄임
-    add(198, "sell", 29000, 16, "수동 매도(모의·대시보드·호가체결 1호가 29,000×16)", "MANUAL", "194000", pnl=1600)
-    # 매수 — 대표 캡처 att 1201 재현: 옛 표기(모의) + 배지 중복 · 공용 odno `MANUAL` 5건(같은 종목·같은 날) → 체결 50 오집계 재현
-    for hm in ("091300", "091500", "091600", "092100", "174800"):
-        add(186, "buy", 28850, 10, "수동 매수(모의·대시보드·호가체결 1호가 28,850×10)", "MANUAL", hm)
-    # 새 표기(서버가 이제 쓰는 가상·대시보드) + 일반 전략 매도 사유
-    add(192, "buy", 24500, 5, "수동 매수(가상·대시보드·호가체결 1호가 24,500×5)", "MANUAL", "101500")
-    add(204, "sell", 25500, 3, "익절 +7%", "M6568S0", "140500", pnl=700)
+    # 매도 — att 1221 재현: 6건 정정 체결(옛 원장 `미체결 정정 체결`) + 일반 호가체결 + 새 원장(`정정 체결 28,850호가 > 29,000호가`) + 자동 익절
+    add(198, "sell", 29000, 6, "수동 매도(가상·대시보드·호가체결 1호가 29,000×6)", "MANUAL", "194000", pnl=1600)
+    add(198, "sell", 29000, 16, "수동 매도(가상·대시보드·미체결 정정 체결 1호가 29,000×16)", "DRY-S1", "194000", pnl=1600)
+    add(198, "sell", 29000, 23, "수동 매도(가상·대시보드·정정 체결 28,850호가 > 29,000호가 1호가 29,000×23)", "DRY-S2", "194000", pnl=1600)
+    add(198, "sell", 29000, 33, "수동 매도(모의·대시보드·미체결 정정 체결 1호가 29,000×33)", "DRY-S3", "194000", pnl=1600)
+    add(198, "sell", 29000, 5, "익절 +7%", "M6672S0", "194000", pnl=700)
+    # 매수 — att 1222 재현: 일반 호가체결 · 옛 원장 정정 · 새 원장 정정(호가 이동)
+    add(186, "buy", 28850, 10, "수동 매수(가상·대시보드·호가체결 1호가 28,850×10)", "MANUAL", "091300")
+    add(186, "buy", 29000, 10, "수동 매수(가상·대시보드·호가체결 1호가 29,000×10)", "MANUAL", "091500")
+    add(186, "buy", 28900, 10, "수동 매수(가상·대시보드·미체결 정정 체결 1호가 28,900×10)", "DRY-B1", "092100")
+    add(186, "buy", 28900, 10, "수동 매수(가상·대시보드·정정 체결 28,850호가 > 28,900호가 1호가 28,900×10)", "DRY-B2", "092300")
+    # #6670 — 휴장일(2026-12-31 08:58:07) 체결: 그날 일봉이 없어 마지막 봉(11/05)에 묶이지만 시각은 실제 체결 날짜 `12/31 08:58` 로 보여야 한다
+    add(219, "buy", 28900, 1, "수동 매수(가상·대시보드·미체결 정정 체결 1호가 28,900×1)", "DRY-C1", "085807",
+        ts="2026-12-31T08:58:07", td="20261231")
+    add(219, "buy", 28950, 2, "수동 매수(가상·대시보드·정정 체결 28,900호가 > 28,950호가 1호가 28,950×2)", "DRY-C2", "085900",
+        ts="2026-12-31T08:59:00", td="20261231")
     sdb = wd.db_path_for(run_dir, "dry")
     con = sqlite3.connect(sdb)
     try:
@@ -11097,6 +11117,7 @@ def t27_marker_bubble_cond_6568():
           const br = box.getBoundingClientRect(), rr = bub.getBoundingClientRect();
           return {
             kind: hs.kind, side: hs.side, cls: bub.className, hidden: bub.hidden, hvHidden: hv.hidden,
+            head: [...bub.querySelectorAll('thead th')].map(x => x.innerText.trim()),
             txt: bub.innerText.replace(/\s+/g, ' ').trim(),
             cells: [...bub.querySelectorAll('tbody tr')].map(tr => [...tr.children].map(td => td.innerText.replace(/\s+/g, ' ').trim())),
             lcells: [...bub.querySelectorAll('tbody td.l')].map(td => ({txt: td.innerText.replace(/\s+/g, ' ').trim(),
@@ -11105,16 +11126,17 @@ def t27_marker_bubble_cond_6568():
             pts: [...bub.querySelectorAll('.pt-cond')].map(x => ({txt: x.innerText.trim(), clip: x.scrollWidth > x.clientWidth + 1,
               fs: parseFloat(getComputedStyle(x).fontSize)})),
             w: Math.round(rr.width), h: Math.round(rr.height), fs: parseFloat(getComputedStyle(bub).fontSize),
-            inBox: rr.left >= br.left - 1 && rr.right <= br.right + 1 && rr.top >= br.top - 1 && rr.bottom <= br.bottom + 1,
-            boxW: Math.round(br.width)
+            inBox: rr.left >= br.left - 1 && rr.right <= br.right + 1 && rr.top >= br.top - 1 && rr.bottom <= br.bottom + 1
           };
         };
         const out = {};
-        const dSell = bars[198].d, dBuy = bars[186].d;
+        const dSell = bars[198].d, dBuy = bars[186].d, dLast = bars[bars.length - 1].d;
         out.sellPoint = snap(markerHitTest(cxOf(198), yClamp(avgFor(dry.sells || [], dSell))));
         out.sellTri = snap(markerHitTest(cxOf(198), g.panM.y + edge));
         out.buyPoint = snap(markerHitTest(cxOf(186), yClamp(avgFor(dry.buys || [], dBuy))));
         out.buyTri = snap(markerHitTest(cxOf(186), g.panM.y + g.panM.h - edge));
+        out.lastTri = snap(markerHitTest(cxOf(bars.length - 1), g.panM.y + g.panM.h - edge));
+        out.lastBuy = (dry.buys || []).filter(x => x.date === dLast).map(x => ({date: x.date, fill_date: x.fill_date, ts: x.ts}));
         CH.hoverMarker = null; paintMarkerBubble(null); paintChartInfo(null);
         return out;
     })()"""
@@ -11138,37 +11160,59 @@ def t27_marker_bubble_cond_6568():
         pg.evaluate("(() => { const tot = CH.data.bars.length; CH.view = {start: tot - 60, count: 60, total: tot}; CH.follow = false; drawChart(); })()")
         time.sleep(0.4)
         m = pg.evaluate(MEASURE)
-        sp, st, bp, bt = m.get("sellPoint") or {}, m.get("sellTri") or {}, m.get("buyPoint") or {}, m.get("buyTri") or {}
-        check("#6568·#6569 실화면(1440) 매도 점(●) 호버 — `수동 매도 · 가상·대시보드·호가체결 1호가 29,000×16` 단일 표현(배지 중복 0 · `모의` 0 · 말줄임 0 · 11px)",
-              sp.get("kind") == "dot" and sp.get("side") == "sell" and (sp.get("cls") or "").startswith("ch-marker-bubble point sell")
-              and len(sp.get("pts") or []) == 1
-              and sp["pts"][0]["txt"] == "수동 매도 · 가상·대시보드·호가체결 1호가 29,000×16"
-              and sp["pts"][0]["clip"] is False and sp["pts"][0]["fs"] == 11
-              and "모의" not in sp.get("txt", "") and "수동 매도 · 수동 매도" not in sp.get("txt", "")
-              and sp.get("inBox") is True and sp.get("fs") == 11, str(sp)[:420])
-        check("#6568·#6569 실화면(1440) 매도 삼각형(▼) 호버 표 — 조건 칸 `수동 매도 가상·대시보드·호가체결 1호가 29,000×16` (중복 0 · 잘림 0 · 칸 폭 170→360 확장 · 11px)",
+        sp, st, bp, bt, lt = (m.get("sellPoint") or {}, m.get("sellTri") or {}, m.get("buyPoint") or {},
+                              m.get("buyTri") or {}, m.get("lastTri") or {})
+        check("#6675~#6679 실화면(1440) 매도 삼각형(▼) 표 — 열 순서 `시각|체결가|주문|체결|남음|비고` · 일반 체결 `체결` · 옛 원장 정정 `정정` · 새 원장 정정 `28,850 호가 > 29,000 호가` · 자동 익절은 전략명+체결 (대시보드·가상··1호가·수동 배지 0 · 말줄임 0)",
               st.get("kind") == "tri" and (st.get("cls") or "").startswith("ch-marker-bubble tri sell")
-              and len(st.get("cells") or []) == 1
-              and st["cells"][0][1] == "수동 매도 가상·대시보드·호가체결 1호가 29,000×16"
-              and st["cells"][0][2:] == ["29,000", "16", "16", "완료"]
-              and st["lcells"][0]["clip"] is False and st["lcells"][0]["fs"] == 11 and st["lcells"][0]["w"] > 170
-              and st.get("inBox") is True and "모의" not in st.get("txt", ""), str(st)[:420])
-        check("#6568·#6569 실화면(1440) 매수 점(●) 호버 — 5건 모두 `수동 매수 · 가상·대시보드·호가체결 1호가 28,850×10` (배지·사유 중복 0 · `모의` 0 · 말줄임 0)",
-              bp.get("kind") == "dot" and bp.get("side") == "buy" and (bp.get("cls") or "").startswith("ch-marker-bubble point buy")
-              and len(bp.get("pts") or []) == 5
-              and all(x["txt"] == "수동 매수 · 가상·대시보드·호가체결 1호가 28,850×10" and x["clip"] is False and x["fs"] == 11 for x in bp["pts"])
-              and "모의" not in bp.get("txt", "") and "수동 매수 · 수동 매수" not in bp.get("txt", "") and bp.get("inBox") is True, str(bp)[:420])
-        check("#6568·#6569·#6587 실화면(1440) 매수 삼각형(▲) 호버 표 — 5행 모두 조건 `수동 매수 가상·대시보드·호가체결 1호가 28,850×10` 전체 노출(잘림 0) · 공용 odno `MANUAL` 오집계 수정으로 주문 10 / 체결 10 / 남음 완료(체결 50 아님)",
+              and st.get("head") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
+              and len(st.get("cells") or []) == 5
+              and st["cells"][0] == ["10/07 19:40", "29,000", "6", "6", "완료", "체결"]
+              and st["cells"][1] == ["10/07 19:40", "29,000", "16", "16", "완료", "정정"]
+              and st["cells"][2] == ["10/07 19:40", "29,000", "23", "23", "완료", "28,850 호가 > 29,000 호가"]
+              and st["cells"][3] == ["10/07 19:40", "29,000", "33", "33", "완료", "정정"]
+              and st["cells"][4] == ["10/07 19:40", "29,000", "5", "5", "완료", "익절 +7% 체결"]
+              and all(x["clip"] is False and x["fs"] == 11 for x in (st.get("lcells") or []))
+              and (st["lcells"][0]["title"] == "체결" and st["lcells"][2]["title"] == "28,850 호가 > 29,000 호가")
+              and "대시보드" not in st.get("txt", "") and "가상·" not in st.get("txt", "")
+              and "1호가" not in st.get("txt", "") and "수동 매도" not in st.get("txt", "")
+              and st.get("inBox") is True and st.get("fs") == 11, str(st)[:600])
+        check("#6675~#6679 실화면(1440) 매수 삼각형(▲) 표 — 일반 `체결` · 옛 원장 정정 `정정` · 새 원장 정정 `28,850 호가 > 28,900 호가` (수동 배지·대시보드·가격×수량 0 · 말줄임 0)",
               bt.get("kind") == "tri" and (bt.get("cls") or "").startswith("ch-marker-bubble tri buy")
-              and len(bt.get("cells") or []) == 5
-              and all(r[1] == "수동 매수 가상·대시보드·호가체결 1호가 28,850×10" and r[2:] == ["28,850", "10", "10", "완료"] for r in bt["cells"])
-              and all(x["clip"] is False and x["fs"] == 11 and x["w"] > 170 for x in bt["lcells"])
-              and "모의" not in bt.get("txt", "") and "체결 50" not in bt.get("txt", "") and bt.get("inBox") is True, str(bt)[:420])
-        check("#6568·#6569 Playwright 페이지 오류 0건(#6568)", not errs, str(errs[:3])[:200])
+              and bt.get("head") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
+              and len(bt.get("cells") or []) == 4
+              and bt["cells"][0] == ["09/21 09:13", "28,850", "10", "10", "완료", "체결"]
+              and bt["cells"][1] == ["09/21 09:15", "29,000", "10", "10", "완료", "체결"]
+              and bt["cells"][2] == ["09/21 09:21", "28,900", "10", "10", "완료", "정정"]
+              and bt["cells"][3] == ["09/21 09:23", "28,900", "10", "10", "완료", "28,850 호가 > 28,900 호가"]
+              and all(x["clip"] is False and x["fs"] == 11 for x in (bt.get("lcells") or []))
+              and "대시보드" not in bt.get("txt", "") and "수동 매수" not in bt.get("txt", "")
+              and "가상·" not in bt.get("txt", "") and bt.get("inBox") is True, str(bt)[:600])
+        check("#6670 실화면(1440) 휴장일 12/31 08:58 체결 — 마지막 일봉(11/05)에 묶여도 시각 칸은 실제 체결 일시 `12/31 08:58` · `12/31 08:59` (봉 날짜 11/05 아님) · 비고 `정정` / `28,900 호가 > 28,950 호가`",
+              lt.get("kind") == "tri" and (lt.get("cls") or "").startswith("ch-marker-bubble tri buy")
+              and len(lt.get("cells") or []) == 2
+              and lt["cells"][0] == ["12/31 08:58", "28,900", "1", "1", "완료", "정정"]
+              and lt["cells"][1] == ["12/31 08:59", "28,950", "2", "2", "완료", "28,900 호가 > 28,950 호가"]
+              and "11/05" not in lt.get("txt", "") and "12/31 08:58" in lt.get("txt", "")
+              and lt.get("inBox") is True, str(lt)[:520] + " lastBuy=" + str(m.get("lastBuy"))[:200])
+        check("#6675~#6679 실화면(1440) 매도 점(●) 목록 창 — 핵심만 `수동 매도 · 체결` · `수동 매도 · 정정` · `수동 매도 · 28,850 호가 > 29,000 호가` · `익절 +7% · 체결` (대시보드·가상··1호가 0 · 말줄임 0)",
+              sp.get("kind") == "dot" and (sp.get("cls") or "").startswith("ch-marker-bubble point sell")
+              and [x["txt"] for x in (sp.get("pts") or [])] == [
+                  "수동 매도 · 체결", "수동 매도 · 정정", "수동 매도 · 28,850 호가 > 29,000 호가", "수동 매도 · 정정", "익절 +7% · 체결"]
+              and all(x["clip"] is False and x["fs"] == 11 for x in (sp.get("pts") or []))
+              and "대시보드" not in sp.get("txt", "") and "가상·" not in sp.get("txt", "")
+              and "1호가" not in sp.get("txt", "") and sp.get("inBox") is True, str(sp)[:520])
+        check("#6675~#6679 실화면(1440) 매수 점(●) 목록 창 — 핵심만 `수동 매수 · 체결` / `수동 매수 · 정정` / `수동 매수 · 28,850 호가 > 28,900 호가` (대시보드·가상··1호가 0)",
+              bp.get("kind") == "dot" and (bp.get("cls") or "").startswith("ch-marker-bubble point buy")
+              and [x["txt"] for x in (bp.get("pts") or [])] == [
+                  "수동 매수 · 체결", "수동 매수 · 체결", "수동 매수 · 정정", "수동 매수 · 28,850 호가 > 28,900 호가"]
+              and all(x["clip"] is False and x["fs"] == 11 for x in (bp.get("pts") or []))
+              and "대시보드" not in bp.get("txt", "") and "가상·" not in bp.get("txt", "")
+              and bp.get("inBox") is True, str(bp)[:520])
+        check("#6672 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
-        check("Playwright #6568 마커 정보창 테스트 실행", False, f"{type(e).__name__}: {e}")
+        check("Playwright #6672 마커 정보창 테스트 실행", False, f"{type(e).__name__}: {e}")
     finally:
         try:
             if b: b.close()
@@ -11178,7 +11222,6 @@ def t27_marker_bubble_cond_6568():
         except Exception: pass
         try: httpd.shutdown(); httpd.server_close()
         except Exception: pass
-
 
 def main():
     t1_static()

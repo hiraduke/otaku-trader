@@ -1026,10 +1026,10 @@ def t15_전략명_일시_구DB():
           and ".log-head span:nth-child(n+2){text-align:left}" in html
           and ".logbox .tl-row .tl-t{text-align:center}" in html and ".logbox .tl-row .tl-x{text-align:left}" in html
           and ".logbox .tl-row .tl-x{text-align:center}" not in html)
-    check("#4768 → #6296~#6313 툴팁·표 머리 — 체결내역·내 주문 헤더 `일시` · 차트 삼각형 호버 창은 `시각|조건|체결가|주문|체결|남음` (#6296~#6313) · 남은 c-ctr 시각 헤더 없음 · 차트 타점 호버 1줄은 HH:MM으로 시작",
+    check("#4768 → #6296~#6313 → #6675~#6679 툴팁·표 머리 — 체결내역·내 주문 헤더 `일시` · 차트 삼각형 호버 창은 `시각|체결가|주문|체결|남음|비고` (#6675~#6679 `조건`→`비고`·`남음` 뒤로) · 남은 c-ctr 시각 헤더 없음 · 차트 타점 호버 1줄은 HH:MM으로 시작",
           html.count('<th class="c-ctr">일시</th>') >= 2
           and '<th class="c-ctr">시각</th>' not in html
-          and "<th>시각</th><th>조건</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th>" in html
+          and "<th>시각</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th><th>비고</th>" in html
           and '<span class="tm">${esc(tm)}</span>' in html)
     check("#4768 `.sb-name` 말줄임 CSS — inline-block·max-width·overflow hidden·text-overflow ellipsis·white-space nowrap + 표 칸 안에서 100% 폭 제한",
           ".sb-name{display:inline-block;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in html

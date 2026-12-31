@@ -7229,7 +7229,7 @@ def t_ux_upgrade():
             out.mkSellTxt = bub ? bub.innerText.replace(/\s+/g, ' ').trim() : '';
             out.mkSellCls = bub ? bub.className : '';
             out.mkSellHasOHLC = /거래량/.test(out.mkSellTxt);
-            // 삼각형 호버 — 표 창 (시각 | 조건 | 체결가 | 주문 | 체결 | 남음)
+            // 삼각형 호버 — 표 창 (시각 | 체결가 | 주문 | 체결 | 남음 | 비고, #6675~#6679)
             const htb = markerHitTest(cx0, triBuyY);
             out.triKindBuy = htb ? htb.kind : '';
             paintMarkerBubble(htb);
@@ -7339,7 +7339,7 @@ def t_ux_upgrade():
         check("#3954·#3958 관심종목 실시간 — 시세 없으면 '시세 대기 중 · 마지막 갱신 HH:MM:SS' · 있으면 '실시간 시세 반영 N/M' · 값 상승 순간 .l-px b px-up flash",
               "시세 대기 중 · 마지막 갱신" in pr14b["waitTxt"] and "실시간 시세 반영 1/" in pr14b["okTxt"] and pr14b["flashUp"]
               and "실시간 시세 반영 1/" in pr14b.get("hdrTip", ""), str(pr14b)[:300])
-        check("#3959·#3960 → #6296~#6313 체결 마커 호버 — 봉 호버는 OHLC만(매수·매도 창 없음) · 원형 체결점(●) 호버 = `매수 신호 2건`/`매도 신호 1건` 목록 창(시간순·전략/조건·체결가·매도 수익률/실현손익·상태 · 캔들 정보 박스 #chHover 숨김) · 삼각형(▲/▼) 호버 = 표 창(시각|조건|체결가|주문|체결|남음 · 없는 필드는 — · 전량 체결은 완료) · 점선 중간은 미적중 · 차트 밖으로 잘리지 않게 클램프",
+        check("#3959·#3960 → #6296~#6313 → #6675~#6679 체결 마커 호버 — 봉 호버는 OHLC만(매수·매도 창 없음) · 원형 체결점(●) 호버 = `매수 신호 2건`/`매도 신호 1건` 목록 창(시간순·전략/비고·체결가·매도 수익률/실현손익·상태 · 캔들 정보 박스 #chHover 숨김) · 삼각형(▲/▼) 호버 = 표 창(시각|체결가|주문|체결|남음|비고 · 없는 필드는 — · 전량 체결은 완료) · 점선 중간은 미적중 · 차트 밖으로 잘리지 않게 클램프",
               (not pr14b["hoverHidden"]) and "시" in pr14b["hoverTxt"] and (not pr14b.get("barHoverHasTrade"))
               and not pr14b.get("lineMidHit") and pr14b.get("triHitBuy") and pr14b.get("triHitSell")
               and pr14b.get("mkBuyHvHidden")
@@ -7356,7 +7356,7 @@ def t_ux_upgrade():
               and pr14b.get("triKindBuy") == "tri" and pr14b.get("triKindSell") == "tri"
               and pr14b.get("triBuyCls", "").startswith("ch-marker-bubble tri buy")
               and pr14b.get("triSellCls", "").startswith("ch-marker-bubble tri sell")
-              and pr14b.get("triBuyTitle", "").strip() == "매수" and pr14b.get("triHead") == ["시각", "조건", "체결가", "주문", "체결", "남음"]
+              and pr14b.get("triBuyTitle", "").strip() == "매수" and pr14b.get("triHead") == ["시각", "체결가", "주문", "체결", "남음", "비고"]
               and "12/22 09:21" in pr14b.get("triBuyTxt", "") and "스윙 확정돌파" in pr14b.get("triBuyTxt", "")
               and "101" in pr14b.get("triBuyTxt", "") and "10" in pr14b.get("triBuyTxt", "")
               and "—" in pr14b.get("triBuyTxt", "") and "완료" in pr14b.get("triBuyTxt", "")
@@ -7697,7 +7697,7 @@ def t_ux_upgrade():
             const buyRows = bub ? bub.querySelectorAll('.pt-row').length : 0;
             const pBuyHover = ptxt();
             const hoverBuyX = Math.round(buyDot.x - dotR - 4);
-            // 호버 3: 매도 삼각형(▼) → 표 창 (시각 | 조건 | 체결가 | 주문 | 체결 | 남음)
+            // 호버 3: 매도 삼각형(▼) → 표 창 (시각 | 체결가 | 주문 | 체결 | 남음 | 비고, #6675~#6679)
             snap();
             const hst = markerHitTest(cxOf(k), triYOf('sell'));
             if (hst) paintMarkerBubble(hst);
@@ -7761,7 +7761,8 @@ def t_ux_upgrade():
                     sellTriHit: !!(hst && hst.side === 'sell' && hst.kind === 'tri'), buyTriHit: !!(hbt && hbt.side === 'buy' && hbt.kind === 'tri'),
                     sellCls, buyCls, triSellCls, triBuyCls,
                     sellRows, buyRows, triSellRows, triBuyRows, triBuyTitle,
-                    triTsSell: mmdd + ' 09:35', triTsBuy: mmdd + ' 09:31',
+                    /* #6670: 시각 날짜는 봉 날짜(d1)가 아니라 실제 체결 ts 날짜(2026-12-22)를 쓴다 */
+                    triTsSell: '12/22 09:35', triTsBuy: '12/22 09:31',
                     sellTxt: sellTxt.slice(0, 600), buyTxt: buyTxt.slice(0, 500),
                     triSellTxt: triSellTxt.slice(0, 600), triBuyTxt: triBuyTxt.slice(0, 500),
                     pHover, pBuyHover, priceSellTxt: priceTxtOf(avgSell1), priceBuyTxt: priceTxtOf(avgBuy1),
@@ -7794,12 +7795,12 @@ def t_ux_upgrade():
               and mkz["hotAl"] is not None and abs(mkz["hotAl"] - 0.55) <= 0.05
               and mkz["coolAl"] is not None and abs(mkz["coolAl"] - 0.22) <= 0.02
               and mkz["sellRing"] >= 1 and mkz["pulseTimer"] and not mkz["pulseAfter"], str(mkz)[:1800])
-        check("#6296~#6313 삼각형(▲/▼) 호버 — 표 창(시각 | 조건 | 체결가 | 주문 | 체결 | 남음): 매도 3건(09:35/09:36/09:37 · '12/22 09:35' 시각) · 매수 3건(09:31/09:32/09:33) · 제목 `매도`/`매수` · 전량 체결 `완료`",
+        check("#6296~#6313 → #6675~#6679 삼각형(▲/▼) 호버 — 표 창(시각 | 체결가 | 주문 | 체결 | 남음 | 비고): 매도 3건(09:35/09:36/09:37 · '12/22 09:35' 시각) · 매수 3건(09:31/09:32/09:33) · 제목 `매도`/`매수` · 전량 체결 `완료`",
               mkz["sellTriHit"] and mkz["buyTriHit"] and mkz["triSellCls"].startswith("ch-marker-bubble tri sell") and mkz["triBuyCls"].startswith("ch-marker-bubble tri buy")
               and mkz["triBuyTitle"].strip() == "매수"
               and mkz["triSellRows"] == 3 and mkz["triBuyRows"] == 3
               and (mkz["triTsSell"] + " ") in mkz["triSellTxt"] and "09:36" in mkz["triSellTxt"] and "09:37" in mkz["triSellTxt"]
-              and "매도 시각 조건 체결가 주문 체결 남음" in mkz["triSellTxt"]
+              and "매도 시각 체결가 주문 체결 남음 비고" in mkz["triSellTxt"]
               and (mkz["triTsBuy"] + " ") in mkz["triBuyTxt"] and "09:32" in mkz["triBuyTxt"] and "09:33" in mkz["triBuyTxt"]
               and "완료" in mkz["triSellTxt"] and "— — —" in mkz["triBuyTxt"], str(mkz)[:1800])
         check("#6296~#6313 매도 라벨 글자색은 손익 기준 — '손절 외 2' 파랑(#5c9dff) · '익절' 빨강(#ef4444) (마커 원·점선·삼각형은 매도 파랑 통일)",
@@ -8223,7 +8224,7 @@ def t_ux_upgrade():
             renderMyOrders({orders: []});
             out.myOrdHead = [...document.querySelectorAll('#myOrdTable thead th')].map(x => x.innerText.trim());
             if (oOrd) renderMyOrders(oOrd); else loadMyOrders();
-            /* #6296~#6313: 삼각형(▲) 호버 창 — 표 열 이름 `시각|조건|체결가|주문|체결|남음` */
+            /* #6296~#6313 → #6675~#6679: 삼각형(▲) 호버 창 — 표 열 이름 `시각|체결가|주문|체결|남음|비고` */
             const oCD = CH.data, oCM = CH.modes, oCS = CH.strats;
             try {
               const dLast = CH.data.bars[CH.data.bars.length-1].d;
@@ -8251,14 +8252,14 @@ def t_ux_upgrade():
               and newui["fillTimeAlign"] == "left" and newui["xAlign"] == "left" and newui["xAlignOf"] == "left"
               and newui["fillNameAlign"] == "left" and newui["fillRetAlign"] == "left",
               str({k: newui.get(k) for k in ("noLogHead", "tabsTxt", "sideTxt", "autoInHead", "fillTimeAlign", "xAlign", "xAlignOf", "fillNameAlign", "fillRetAlign")})[:260])
-        check("#4768 PR #20 비차단 3건 — 옛 기록은 「이전 기록」 · 체결내역·내 주문 머리 `일시` · (#6296~#6313 삼각형 호버 표 머리 `시각|조건|체결가|주문|체결|남음` 제목 `매수`) · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
+        check("#4768 PR #20 비차단 3건 — 옛 기록은 「이전 기록」 · 체결내역·내 주문 머리 `일시` · (#6296~#6313 → #6675~#6679 삼각형 호버 표 머리 `시각|체결가|주문|체결|남음|비고` 제목 `매수`) · `.sb-name` 말줄임(overflow hidden·ellipsis·nowrap·표 칸 안 수용, 툴팁에 전체 이름)",
               '<span class="tm">10:00</span> · <span class="ch-strat">RSI 돌파 매수</span> · <b>70,000원</b>' in newui["markerLine"]
               and "RSI 돌파 매수" in newui["markerLine"]
               and "▲ 매수" not in newui["markerLine"]
               and '<span class="tm">10:00</span> · <span class="ch-strat">이전 기록</span> · <b>70,000원</b>' in newui["markerLineLegacy"]
               and "이전 기록" in newui["markerLineLegacy"]
               and newui["fillHead"][1] == "일시" and newui["myOrdHead"][0] == "일시"
-              and newui["bubbleHead"] == ["시각", "조건", "체결가", "주문", "체결", "남음"] and newui.get("bubbleTitle", "").strip() == "매수"
+              and newui["bubbleHead"] == ["시각", "체결가", "주문", "체결", "남음", "비고"] and newui.get("bubbleTitle", "").strip() == "매수"
               and bool(newui.get("sbName")) and newui["sbName"]["ov"] == "hidden" and newui["sbName"]["to"] == "ellipsis"
               and newui["sbName"]["ws"] == "nowrap" and newui["sbName"]["disp"] == "inline-block"
               and newui["sbName"]["clip"] and newui["sbName"]["fits"] and "아주 긴 이름의 매수 전략 테스트" in newui["sbName"]["title"],
@@ -14414,7 +14415,7 @@ def t_dry_open_queue_3965():
           and "정정해 체결했습니다" in (m_fill.get("message") or "") and "평균 54,100원" in (m_fill.get("message") or "")
           and o3.get("status") == "FILLED" and p3left == 0
           and f3m.get("qty") == 3 and f3m.get("price") == 54100
-          and "미체결 정정 체결" in str(f3m.get("reason") or ""),
+          and "정정 체결 53,200호가 > 54,100호가" in str(f3m.get("reason") or ""),
           str(m_fill)[:240] + f" fill={f3m}")
 
     # ---- 9) 미체결 취소 — 큐 제거 · 없는 주문번호는 안내
