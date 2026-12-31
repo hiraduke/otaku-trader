@@ -5562,14 +5562,16 @@ def t_marker_no_raw_panel_5829():
           and "profit_pct" in fn and "signedWon(pnl)" in fn and "수익률" in fn and "실현" in fn
           and "▲ 매수" not in fn and "▼ 매도" not in fn and "mode-chip" not in fn
           and "체결가" not in fn and "일시" not in fn, fn[:80])
-    check("#5829 → #6296~#6313 → #6675~#6679 static — 원형 체결점(●) 호버 창: 제목 `매수 신호 N건`/`매도 신호 N건` + 건별 목록(시각·전략/비고·체결가·매도 수익률/실현손익·상태) · 삼각형 호버 창: 표 `시각|체결가|주문|체결|남음|비고`(`비고` = `체결` / `00 호가 > 00 호가`) · 자동 반전·클램프",
+    check("#5829 → #6296~#6313 → #6675~#6679 → #6806 static — 원형 체결점(●) 호버 창: 제목 `매수 신호 N건`/`매도 신호 N건` + 건별 목록(시각·전략/비고·체결가·매도 수익률/실현손익·상태) · 삼각형 호버 창: 표 `시각|체결가|주문|체결|남음|비고`(`비고` = `체결` / `00 호가 > 00 호가`) · 캔들 X 기준 좌·우 넓은 쪽 자동 배치·클램프",
           "rows.length > 1" not in pt and '${sideWord} 신호 ${rows.length}건' in pt
           and "function chMarkerPointRowHtml(t){" in pt and "pt-row" in pt and "pt-cond" in pt and "pt-msg" in pt
           and "chMarkerTsFull" in pt and "signedWon(pnl)" in pt and "rem-part" in src
           and "<th>시각</th><th>체결가</th><th>주문</th><th>체결</th><th>남음</th><th>비고</th>" in src
           and "function chMarkerNoteText(it){" in src and 'return "체결";' in src and 'return "정정";' in src
           and "if (isTri){" in src and 'box.className = "ch-marker-bubble " + (isTri ? "tri " : "point ") + (isBuy ? "buy" : "sell");' in src
-          and "if (left + bw > W - 6) left = h._x - bw - 12;" in src
+          and "if (leftSpace > rightSpace){" in src and "const leftSpace = Math.max(0, ax - PAD);" in src
+          and "const rightSpace = Math.max(0, (W - PAD) - ax);" in src
+          and "if (left + bw > W - PAD) left = Math.max(PAD, W - PAD - bw);" in src
           and "const rlCol = chMkSellColor(grp.items);" in src
           and "const dotY = Math.max(panM.y + pad, Math.min(panM.y + panM.h - pad, Y(p)));" in src
           and ".ch-marker-bubble{position:absolute;z-index:11;min-width:260px;max-width:min(680px,calc(100% - 12px));background:rgba(20,24,29,.95);" in src, "")
