@@ -4490,10 +4490,11 @@ def t9_live_ws_sync_4100():
           and "made.forEach(m => { m.d.needOrder = true; });" in js
           and js.count("if (df) df.needOrder = true;") >= 3,
           f"arm_count={js.count('if (df) df.needOrder = true;')}")
-    check("#4248·#6137 체결음 — 소리는 실제 체결(state.fills 신규)에서만: playFillSound 호출은 정의·켬 미리듣기·watchFillSound(신규 체결)·설정 미리듣기 3종 6곳뿐 · 모드 전환 시 기준 재설정 · chart_order_lines 에 소리 호출 0(pointerup·주문 요청 소리 없음)",
+    check("#4248·#6137·#7864 체결음 — 소리는 실제 체결(state.fills 신규)에서만: playFillSound 호출은 정의·켬 미리듣기·watchFillSound(신규 체결)·설정 미리듣기 4곳뿐(체결수신1.wav Audio 재생) · 모드 전환 시 기준 재설정 · chart_order_lines 에 소리 호출 0(pointerup·주문 요청 소리 없음)",
           "if (SND.mode !== mkey){ SND.mode = mkey; SND.seen = new Set(fills.map(fillKeyOf)); return; }" in src
-          and src.count("playFillSound(") == 6
-          and "function previewFillSound(kind){" in src and "id=\"btnSndProfit\"" in src and "id=\"btnSndLoss\"" in src
+          and src.count("playFillSound(") == 4
+          and "function previewFillSound(kind){" in src and "id=\"btnSndPreview\"" in src
+          and "new Audio(FILL_SOUND_URL)" in src
           and ("Audio" not in js and "playFillSound" not in js and "sndTone" not in js and "soundCtx" not in js),
           f"count={src.count('playFillSound(')}")
 

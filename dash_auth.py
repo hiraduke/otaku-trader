@@ -103,7 +103,7 @@ LOCAL_DIRECT_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 # 조회 전용(viewer) 허용 목록
 VIEWER_GET_ALLOW = {
-    "/", "/index.html", "/api/health", "/api/state", "/api/chart", "/api/bars",
+    "/", "/index.html", "/assets/audio/fill_alert.wav", "/api/health", "/api/state", "/api/chart", "/api/bars",
     "/api/bars/export", "/api/orderbook", "/api/quotes", "/api/index", "/api/investor",
     "/api/symbol_search", "/api/rules", "/api/collect_status", "/api/ws_status",
     "/api/auth/status", "/api/watchlist", "/api/nightly_status",

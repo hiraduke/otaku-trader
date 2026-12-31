@@ -16548,7 +16548,7 @@ def t_search_split_sort_chart_7353_ui():
 
 
 def t_fill_sound_6137_ui():
-    print("\n[15-k] #6137 체결음(Web Audio) — 매수 2음 상승 · 수익 매도 3음 상승 · 손실 매도 2음 하강 · 중립 폴백 · 음소거 · 볼륨 슬라이더 · 미리듣기 버튼")
+    print("\n[15-k] #6137·#7864 체결음(체결수신1.wav) — 새 체결 감지 시 1회 재생 · 첫 로드/모드 전환 무음 · 볼륨 · 음소거 · 미리듣기 · 1초 쿨다운 · 자동재생 차단 무해")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:  # noqa: BLE001
@@ -16566,42 +16566,22 @@ def t_fill_sound_6137_ui():
     pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
     pg.add_init_script(r"""
       (() => {
-        window.__sndLog = { tones: [], ctxCount: 0, resumes: 0 };
-        class FP {
-          constructor(name){ this.name = name; this.events = []; this.value = 0; }
-          setValueAtTime(v, t){ this.events.push(['set', v, t]); this.value = v; }
-          exponentialRampToValueAtTime(v, t){ this.events.push(['ramp', v, t]); this.value = v; }
+        window.__sndLog = { audios: [], plays: [], rejectNext: 0, unhandled: 0 };
+        window.addEventListener('unhandledrejection', () => { window.__sndLog.unhandled++; });
+        class FA {
+          constructor(src){ this.src = String(src); this.volume = 1; this.currentTime = 0; this.preload = ''; window.__sndLog.audios.push(this); }
+          play(){
+            window.__sndLog.plays.push({ src: this.src, volume: this.volume, t: Date.now() });
+            if (window.__sndLog.rejectNext > 0){ window.__sndLog.rejectNext--; return Promise.reject(new Error('autoplay blocked')); }
+            return Promise.resolve();
+          }
+          pause(){}
         }
-        class FO {
-          constructor(ctx){ this.ctx = ctx; this.type = 'sine'; this.frequency = new FP('freq'); this.connectedTo = []; }
-          connect(n){ this.connectedTo.push(n); return n; }
-          start(t){ this._start = t; }
-          stop(t){ this._stop = t; }
-        }
-        class FG {
-          constructor(){ this.gain = new FP('gain'); this.connectedTo = []; }
-          connect(n){ this.connectedTo.push(n); return n; }
-        }
-        class FAC {
-          constructor(){ this.state = 'running'; this.currentTime = 100; this.destination = {dest: true}; window.__sndLog.ctxCount++; }
-          resume(){ window.__sndLog.resumes++; this.state = 'running'; return Promise.resolve(); }
-          createOscillator(){ const o = new FO(this); window.__sndLog.tones.push(o); return o; }
-          createGain(){ return new FG(); }
-        }
-        window.AudioContext = FAC; window.webkitAudioContext = FAC;
+        window.Audio = FA;
         window.__sndCollect = () => {
-          const tones = window.__sndLog.tones.map(o => {
-            const g = o.connectedTo && o.connectedTo[0];
-            const ev = (g && g.gain && g.gain.events) ? g.gain.events.slice() : [];
-            const ramps = ev.filter(e => e[0] === 'ramp');
-            return { type: o.type, freq: (o.frequency.events[0] || [0, 0])[1],
-                     start: o._start, stop: o._stop,
-                     peak: ramps.length ? Math.max.apply(null, ramps.map(e => e[1])) : 0,
-                     attack: ramps.length ? (ramps[0][2] - o._start) : null,
-                     dur: ramps.length ? (ramps[ramps.length - 1][2] - o._start) : null };
-          });
-          const out = { tones, ctxCount: window.__sndLog.ctxCount, resumes: window.__sndLog.resumes, on: SND.on, vol: SND.vol };
-          window.__sndLog.tones = [];
+          const out = { plays: window.__sndLog.plays.slice(), audios: window.__sndLog.audios.length,
+                        on: SND.on, vol: SND.vol };
+          window.__sndLog.plays = [];
           return out;
         };
       })();
@@ -16610,55 +16590,45 @@ def t_fill_sound_6137_ui():
         pg.goto(BASE + "/", wait_until="domcontentloaded")
         pg.wait_for_function("typeof state !== 'undefined' && state && typeof playFillSound === 'function'", timeout=15000)
         time.sleep(0.4)
-        cues = pg.evaluate(r"""(() => {
-            const grab = (fn) => { window.__sndLog.tones = []; fn(); return window.__sndCollect(); };
-            SND.on = true; SND.vol = 1;
-            const buy = grab(() => playFillSound('buy', ''));
-            const profit = grab(() => playFillSound('sell', '익절 +7%', 2140));
-            const loss = grab(() => playFillSound('sell', '손절 -4% 이탈', -83722));
-            const neutral = grab(() => playFillSound('sell', '', null));
-            const zero = grab(() => playFillSound('sell', '', 0));
-            const reasonProfit = grab(() => playFillSound('sell', '익절 +7%'));
-            const reasonLoss = grab(() => playFillSound('sell', '손절 -4%'));
-            const pnlWinsP = grab(() => playFillSound('sell', '손절', 5));
-            const pnlWinsL = grab(() => playFillSound('sell', '익절', -5));
-            SND.on = false;
-            const muted = grab(() => playFillSound('buy', ''));
-            SND.on = true; SND.vol = 0.5;
-            const half = grab(() => playFillSound('buy', ''));
-            SND.vol = 1;
-            return {buy, profit, loss, neutral, zero, reasonProfit, reasonLoss, pnlWinsP, pnlWinsL, muted, half};
+        basics = pg.evaluate(r"""(() => {
+            const out = { initAudios: window.__sndLog.audios.length };
+            SND.on = true; SND.vol = 1; SND.lastAt = 0;
+            window.__sndLog.plays = [];
+            playFillSound('buy', '', null);
+            out.buy = window.__sndCollect();
+            SND.lastAt = Date.now();     // 방금 재생됨 → 1초 쿨다운 동안은 무시
+            playFillSound('buy', '', null);
+            out.cool = window.__sndCollect();
+            SND.lastAt = 0; SND.vol = 0.5;
+            playFillSound('sell', '손절', -100);
+            out.half = window.__sndCollect();
+            SND.on = false; SND.lastAt = 0;
+            playFillSound('buy', '', null);
+            out.muted = window.__sndCollect();
+            window.__sndLog.rejectNext = 1; SND.on = true; SND.lastAt = 0;
+            let threw = false;
+            try { playFillSound('buy', '', null); } catch(e){ threw = true; }
+            out.rejected = { threw, plays: window.__sndCollect().plays.length };
+            out.unhandled = window.__sndLog.unhandled;
+            SND.vol = 1; SND.lastAt = 0;
+            return out;
         })()""")
-        def _fr(c): return [round(t["freq"], 2) for t in c["tones"]]
-        def _st(c): return [round(t["start"] - 100, 3) for t in c["tones"]]
-        def _pk(c): return [round(t["peak"], 4) for t in c["tones"]]
-        buy = cues["buy"]
-        check("#6137 매수 체결음 — 밝은 2음 상승 차임 (B5 987.77Hz→E6 1318.51Hz · triangle · 0초/0.09초 시작 · gain 0.16→0.15 · Web Audio 오실레이터 2개)",
-              _fr(buy) == [987.77, 1318.51] and _st(buy) == [0.0, 0.09] and _pk(buy) == [0.16, 0.15]
-              and all(t["type"] == "triangle" for t in buy["tones"])
-              and all(round(t["dur"], 2) in (0.11, 0.28) for t in buy["tones"])
-              and all(t["stop"] > t["start"] for t in buy["tones"]), str(buy)[:360])
-        pr = cues["profit"]
-        check("#6137 수익 매도 체결음 — 경쾌한 3음 상승 차임 (C6 1046.5→E6 1318.51→G6 1567.98 · sine · 0/0.10/0.20초 · 오실레이터 3개)",
-              _fr(pr) == [1046.5, 1318.51, 1567.98] and _st(pr) == [0.0, 0.1, 0.2] and _pk(pr) == [0.15, 0.15, 0.16]
-              and all(t["type"] == "sine" for t in pr["tones"])
-              and all(round(t["dur"], 2) in (0.14, 0.34) for t in pr["tones"]), str(pr)[:360])
-        lo = cues["loss"]
-        check("#6137 손실 매도 체결음 — 부드러운 2음 하강음 (C5 523.25→G4 392 · sine · 0/0.16초 · 낮은 gain<0.10 · 느린 attack≥0.025초)",
-              _fr(lo) == [523.25, 392.0] and _st(lo) == [0.0, 0.16]
-              and all(t["peak"] < 0.10 for t in lo["tones"]) and all(t["attack"] >= 0.024 for t in lo["tones"])
-              and all(t["type"] == "sine" for t in lo["tones"]), str(lo)[:360])
-        nu, ze = cues["neutral"], cues["zero"]
-        check("#6137 손익 미상 매도 — pnl·사유 모두 없거나 pnl 0이면 중립(기본) 매도 차임 2음(880Hz)으로 안전 폴백",
-              _fr(nu) == [880.0, 880.0] and _fr(ze) == [880.0, 880.0] and len(nu["tones"]) == 2 and len(ze["tones"]) == 2,
-              str({"neutral": _fr(nu), "zero": _fr(ze)})[:200])
-        check("#6137 손익 판정 — pnl 수치가 사유보다 우선 (손절+수익 pnl→수익 3음 · 익절+손실 pnl→손실 2음 하강) · pnl 없으면 사유의 익절/손절로 구분",
-              _fr(cues["pnlWinsP"]) == [1046.5, 1318.51, 1567.98] and _fr(cues["pnlWinsL"]) == [523.25, 392.0]
-              and _fr(cues["reasonProfit"]) == [1046.5, 1318.51, 1567.98] and _fr(cues["reasonLoss"]) == [523.25, 392.0],
-              str({"pwP": _fr(cues["pnlWinsP"]), "pwL": _fr(cues["pnlWinsL"])})[:200])
-        check("#6137 음소거 — 체결음 꺼짐 상태에서는 오실레이터 0개 · 볼륨 0.5면 gain 절반(0.08/0.075)으로 스케일",
-              len(cues["muted"]["tones"]) == 0 and _pk(cues["half"]) == [0.08, 0.075],
-              str({"muted": len(cues["muted"]["tones"]), "half": _pk(cues["half"])})[:160])
+        buy_pl = basics["buy"]["plays"]
+        check("#7864 첫 화면 로딩 직후에는 Audio 미생성(과거 체결 목록 폭탄 재생 없음)",
+              basics["initAudios"] == 0, str(basics["initAudios"]))
+        check("#7864 playFillSound — /assets/audio/fill_alert.wav 를 Audio 로 1회 재생(volume=SND.vol=1)",
+              len(buy_pl) == 1 and buy_pl[0]["src"].endswith("/assets/audio/fill_alert.wav")
+              and abs(buy_pl[0]["volume"] - 1.0) < 1e-9, str(buy_pl)[:200])
+        check("#7864 1초 쿨다운 — 재생 직후 연속 호출은 무시(추가 재생 0)",
+              len(basics["cool"]["plays"]) == 0, str(basics["cool"]["plays"])[:160])
+        check("#7864 볼륨 0.5 — Audio.volume 0.5 로 스케일",
+              len(basics["half"]["plays"]) == 1 and abs(basics["half"]["plays"][0]["volume"] - 0.5) < 1e-9,
+              str(basics["half"]["plays"])[:160])
+        check("#7864 음소거(SND.on=false) — 재생 0",
+              len(basics["muted"]["plays"]) == 0, str(basics["muted"]["plays"])[:160])
+        check("#7864 .play() 거부(자동재생 차단) 시 예외 없음 · unhandledrejection 0건",
+              basics["rejected"]["threw"] is False and basics["rejected"]["plays"] == 1 and basics["unhandled"] == 0,
+              str(basics["rejected"]))
         pg.evaluate("showPage('settings'); showPageSub('settings','money')")
         time.sleep(0.6)
         ui = pg.evaluate(r"""(() => {
@@ -16666,56 +16636,89 @@ def t_fill_sound_6137_ui():
             const sl = document.getElementById('sndVol');
             const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
             const out = {box: !!box, boxVis: vis(box), slVis: vis(sl), val0: sl ? sl.value : '', lab0: (document.getElementById('sndVolVal') || {}).textContent || '',
-                         btns: ['btnSndBuy', 'btnSndProfit', 'btnSndLoss'].map(id => { const el = document.getElementById(id); return el ? el.textContent.trim() + ':' + vis(el) : ''; })};
+                         btn: (() => { const el = document.getElementById('btnSndPreview'); return el ? el.textContent.trim() + ':' + vis(el) : ''; })(),
+                         oldBtns: !!(document.getElementById('btnSndBuy') || document.getElementById('btnSndProfit') || document.getElementById('btnSndLoss'))};
             sl.value = '40'; sl.dispatchEvent(new Event('input', {bubbles: true}));
             out.vol40 = {vol: SND.vol, ls: localStorage.getItem('kisDashSoundVol'), lab: document.getElementById('sndVolVal').textContent, slider: sl.value};
-            SND.on = false; window.__sndLog.tones = [];
-            const grabClick = (id) => { window.__sndLog.tones = []; document.getElementById(id).click(); return window.__sndCollect(); };
-            out.pvBuy = grabClick('btnSndBuy');
-            out.pvProfit = grabClick('btnSndProfit');
-            out.pvLoss = grabClick('btnSndLoss');
+            SND.on = false; SND.lastAt = Date.now(); window.__sndLog.plays = [];
+            document.getElementById('btnSndPreview').click();
+            out.pv = window.__sndCollect();
             out.onAfterPv = SND.on;
             out.fw = [...box.querySelectorAll('label,button,.setnote,.grp')].map(e => getComputedStyle(e).fontWeight);
             sl.value = '100'; sl.dispatchEvent(new Event('input', {bubbles: true}));
-            window.__sndLog.tones = []; sl.dispatchEvent(new Event('change', {bubbles: true}));
+            window.__sndLog.plays = []; SND.lastAt = 0; sl.dispatchEvent(new Event('change', {bubbles: true}));
             out.chg = window.__sndCollect();
             out.vol100 = {vol: SND.vol, ls: localStorage.getItem('kisDashSoundVol'), lab: document.getElementById('sndVolVal').textContent};
-            SND.on = true;
+            SND.on = true; SND.lastAt = 0;
             return out;
         })()""")
-        check("#6137 설정 > 계좌 설정 '체결 알림음' 영역 — 볼륨 슬라이더(100% 기본) · 미리듣기 [매수][수익 매도][손실 매도] 버튼 표시",
+        check("#7864 설정 > 계좌 설정 '체결 알림음' 영역 — 볼륨 슬라이더(100% 기본) · 미리듣기 [재생] 버튼 1개(중복 3종 버튼 제거)",
               ui["box"] and ui["boxVis"] and ui["slVis"] and ui["val0"] == "100" and ui["lab0"] == "100%"
-              and ui["btns"] == ["매수:true", "수익 매도:true", "손실 매도:true"], str(ui)[:300])
+              and ui["btn"] == "재생:true" and ui["oldBtns"] is False, str(ui)[:300])
         check("#6137 볼륨 슬라이더 40% — SND.vol 0.4 · localStorage kisDashSoundVol '0.4' · 표시 '40%' · 100% 되돌리면 '1' 저장",
               abs(ui["vol40"]["vol"] - 0.4) < 1e-9 and ui["vol40"]["ls"] == "0.4" and ui["vol40"]["lab"] == "40%"
               and ui["vol40"]["slider"] == "40" and ui["vol100"]["ls"] == "1" and ui["vol100"]["lab"] == "100%", str(ui["vol40"])[:200])
-        check("#6137 미리듣기 버튼 — 음소거 상태에서도 클릭하면 각 소리 재생 후 SND.on 원래 꺼짐 유지 · 매수 2음/수익 3음/손실 2음 하강 · 볼륨 40% 스케일 · 슬라이더 놓기(change) 때 매수음 미리듣기",
-              _fr(ui["pvBuy"]) == [987.77, 1318.51] and _fr(ui["pvProfit"]) == [1046.5, 1318.51, 1567.98] and _fr(ui["pvLoss"]) == [523.25, 392.0]
-              and _pk(ui["pvBuy"]) == [0.064, 0.06] and ui["onAfterPv"] is False
-              and _fr(ui["chg"]) == [987.77, 1318.51], str({"pvBuy": _fr(ui["pvBuy"]), "pk": _pk(ui["pvBuy"]), "on": ui["onAfterPv"]})[:240])
+        check("#7864 미리듣기 버튼 — 음소거·쿨다운 상태에서도 클릭하면 wav 1회 재생(볼륨 40% 스케일) 후 SND.on 원래 꺼짐 유지 · 슬라이더 change 때 미리듣기",
+              len(ui["pv"]["plays"]) == 1 and abs(ui["pv"]["plays"][0]["volume"] - 0.4) < 1e-9
+              and ui["pv"]["plays"][0]["src"].endswith("/assets/audio/fill_alert.wav") and ui["onAfterPv"] is False
+              and len(ui["chg"]["plays"]) == 1, str({"pv": ui["pv"]["plays"], "on": ui["onAfterPv"], "chg": len(ui["chg"]["plays"])})[:240])
         check("#6137 체결음 설정 UI 글자 굵기 — font-weight 400 통일 규칙 준수",
               len(ui["fw"]) >= 4 and all(str(w) == "400" for w in ui["fw"]), str(ui["fw"])[:80])
         wf = pg.evaluate(r"""(async () => {
             const wait = ms => new Promise(r => setTimeout(r, ms));
             const orig = window.playFillSound, calls = [];
-            window.playFillSound = (side, reason, pnl) => { calls.push([side, reason, pnl]); };
+            window.playFillSound = (side, reason, pnl) => { calls.push([side, reason, pnl]); return orig(side, reason, pnl); };
             try {
-                SND.on = true; SND.seen = null; SND.mode = null;
+                SND.on = true; SND.vol = 1; SND.seen = null; SND.mode = null; SND.lastAt = 0;
+                window.__sndLog.plays = [];
                 const f1 = {ts:'T1', trade_date:'20261230', code:'005930', side:'buy', qty:1, price:100, reason:'', pnl:0};
                 const f2 = {ts:'T2', trade_date:'20261230', code:'005930', side:'sell', qty:1, price:110, reason:'손절 -4%', pnl:-1234};
-                watchFillSound({mode:'dry', fills:[f1]});
-                watchFillSound({mode:'dry', fills:[f1, f2]});
-                await wait(150);
-                return calls;
-            } finally { window.playFillSound = orig; }
+                const f3 = {ts:'T3', trade_date:'20261230', code:'005930', side:'buy', qty:2, price:105, reason:'', pnl:0};
+                watchFillSound({mode:'dry', fills:[f1]});          // 첫 로드 기준 — 소리 0
+                watchFillSound({mode:'dry', fills:[f1]});          // 변화 없음 — 0
+                watchFillSound({mode:'live', fills:[f1]});         // 모드 전환 — 0
+                await wait(80);
+                const base = { calls: calls.length, plays: window.__sndLog.plays.length };
+                SND.lastAt = 0; window.__sndLog.plays = [];
+                watchFillSound({mode:'live', fills:[f1, f2]});     // 새 체결 1건 → 1회 재생
+                await wait(80);
+                const fresh = { calls: calls.slice(), plays: window.__sndLog.plays.slice() };
+                window.__sndLog.plays = [];
+                watchFillSound({mode:'live', fills:[f1, f2, f3]}); // 1초 안 연속 체결 → 호출은 되지만 실제 재생은 쿨다운으로 0
+                await wait(80);
+                const burst = { calls: calls.length, plays: window.__sndLog.plays.length };
+                return { base, fresh, burst };
+            } finally { window.playFillSound = orig; SND.lastAt = 0; SND.seen = null; SND.mode = null; }
         })()""")
-        check("#6137 watchFillSound 새 체결 — playFillSound(side, reason, pnl)로 pnl까지 전달 (매도 손익 소리 구분)",
-              len(wf) == 1 and wf[0][0] == "sell" and wf[0][2] == -1234, str(wf)[:160])
-        check("#6137 체결음 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+        check("#7864 watchFillSound — 첫 로드·같은 목록·모드 전환에서는 무음(0회) · 새 체결 감지 시 wav 1회 재생",
+              wf["base"] == {"calls": 0, "plays": 0}
+              and len(wf["fresh"]["calls"]) == 1 and wf["fresh"]["calls"][0][0] == "sell" and wf["fresh"]["calls"][0][2] == -1234
+              and len(wf["fresh"]["plays"]) == 1
+              and wf["fresh"]["plays"][0]["src"].endswith("/assets/audio/fill_alert.wav"),
+              str({"base": wf["base"], "fresh": wf["fresh"]})[:320])
+        check("#7864 같은 배치 안 연속 체결 — 1초 쿨다운으로 실제 재생 0회(폭주 방지)",
+              wf["burst"]["calls"] == 2 and wf["burst"]["plays"] == 0, str(wf["burst"]))
+        tg = pg.evaluate(r"""(() => {
+            const b = document.getElementById('btnSound');
+            SND.on = true; SND.lastAt = 0; window.__sndLog.plays = [];
+            b.click();                       // 켜짐 → 꺼짐
+            const off = { txt: b.textContent, ls: localStorage.getItem('kisDashSound'), plays: window.__sndLog.plays.length };
+            SND.lastAt = 0;
+            playFillSound('buy', '', null);  // 꺼짐 상태 — 재생 0
+            off.playsAfterMute = window.__sndLog.plays.length;
+            b.click();                       // 꺼짐 → 켜짐(켬 확인음 1회)
+            const on = { txt: b.textContent, ls: localStorage.getItem('kisDashSound'), plays: window.__sndLog.plays.length };
+            return { off: off, on: on };
+        })()""")
+        check("#6137·#7864 상단 [체결음] 토글 — 켜짐/꺼짐 전환 + localStorage kisDashSound 저장 · 꺼짐 상태 재생 0 · 켜면 확인음 1회",
+              "꺼짐" in tg["off"]["txt"] and tg["off"]["ls"] == "0" and tg["off"]["plays"] == 0 and tg["off"]["playsAfterMute"] == 0
+              and "켜짐" in tg["on"]["txt"] and tg["on"]["ls"] == "1" and tg["on"]["plays"] == 1, str(tg)[:260])
+        check("#7864 체결음 Playwright 페이지 오류 0건 · unhandledrejection 0건",
+              not errs and pg.evaluate("window.__sndLog.unhandled") == 0, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
-        check("#6137 체결음 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+        check("#7864 체결음 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
     finally:
         try: ctx.close()
         except Exception: pass
@@ -16723,6 +16726,58 @@ def t_fill_sound_6137_ui():
         except Exception: pass
         try: p.stop()
         except Exception: pass
+
+
+def t_fill_sound_wav_7864():
+    print("\n[15-k2] #7864 체결수신1.wav — 정적 파일·매니페스트·서빙(200 audio/wav · Range 206)·원격/조회 권한 허용목록")
+    try:
+        import hashlib as _hl
+        import dashboard_updater as up
+        import dash_auth as da
+        import remote_guard as rg
+        wav_rel = "assets/audio/fill_alert.wav"
+        wav_fp = os.path.join(HERE, "assets", "audio", "fill_alert.wav")
+        raw = open(wav_fp, "rb").read() if os.path.isfile(wav_fp) else b""
+        sha = _hl.sha256(raw).hexdigest() if raw else ""
+        check("#7864 체결수신1.wav → assets/audio/fill_alert.wav (RIFF/WAVE · 48,988B · 8bit mono 22050Hz)",
+              len(raw) == 48988 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"
+              and sha == "530b770a168e91bb140632b1534888592b4b6fea6fe82a32d6f2ab6defe88d7b", f"{len(raw)}B {sha[:12]}")
+        man = json.load(open(os.path.join(HERE, "defaults", "dist_manifest.json"), encoding="utf-8"))
+        st_m, det_m, _ = up.verify_dist_manifest(HERE)
+        check("#7864 배포 매니페스트 — assets/audio/fill_alert.wav 등록 + SHA-256 일치(verify_dist_manifest ok)",
+              wav_rel in (man.get("files") or []) and (man.get("sha256") or {}).get(wav_rel) == sha and st_m == "ok",
+              f"{st_m}: {det_m}")
+        check("#7864 원격 가드·조회 권한 허용목록 — viewer/admin 원격 GET 허용 + dash_auth.VIEWER_GET_ALLOW 포함",
+              rg.check_remote_access("GET", "/" + wav_rel, "viewer", is_remote=True).allowed
+              and rg.check_remote_access("GET", "/" + wav_rel, "admin", is_remote=True).allowed
+              and ("/" + wav_rel) in da.VIEWER_GET_ALLOW, "")
+        st, body, hdr = req("/" + wav_rel)
+        ct = ""
+        for k, v in hdr.items():
+            if k.lower() == "content-type": ct = v
+        check("#7864 /assets/audio/fill_alert.wav HTTP 200 · Content-Type audio/wav · 48,988B 원본과 바이트 동일",
+              st == 200 and "audio/wav" in ct and len(body) == 48988 and _hl.sha256(body).hexdigest() == sha,
+              f"{st} {ct} {len(body)}B")
+        st_r, body_r, hdr_r = req("/" + wav_rel, headers={"Range": "bytes=0-99"})
+        cr = ""
+        for k, v in hdr_r.items():
+            if k.lower() == "content-range": cr = v
+        check("#7864 Range 요청(0-99) → HTTP 206 · Content-Range bytes 0-99/48988 · 100B",
+              st_r == 206 and cr == "bytes 0-99/48988" and len(body_r) == 100 and body_r == raw[:100], f"{st_r} {cr} {len(body_r)}b")
+        src = open(DASH, encoding="utf-8").read()
+        check("#7864 web_dashboard.py — 체결음은 wav 파일 재생(HTMLAudioElement) · Web Audio 합성 제거 · .play().catch(()=>{}) · 1초 쿨다운",
+              'const FILL_SOUND_URL = "/assets/audio/fill_alert.wav";' in src
+              and "new Audio(FILL_SOUND_URL)" in src
+              and "pr.catch(() => {})" in src
+              and "FILL_SOUND_COOLDOWN_MS = 1000" in src
+              and "SND_CUES" not in src and "sndTone" not in src and "soundCtx" not in src,
+              "")
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#7864 체결 알림음 정적·HTTP 테스트 실행", False, f"{type(e).__name__}: {e}")
+
+
 def t_hover_tooltip_bg_6257():
     """#6257·#6258·#6260·#6273 호버 툴팁/팝오버 배경색 통일 + 누적 수익률 이중 % 수정."""
     print("\n[15g] #6257·#6258·#6260·#6273 호버 툴팁 배경 통일 · 누적 수익률 이중 % 수정")
@@ -17297,6 +17352,7 @@ def main():
         t_dry_open_queue_3965()
         t_dry_sell_avail_4248_4251()
         t_fill_sound_6137_ui()
+        t_fill_sound_wav_7864()
         t_pr108_followup_3828_ui()
         t_accounts_token(run_dir)
         t_multiworker(run_dir)
