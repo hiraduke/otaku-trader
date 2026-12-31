@@ -6336,7 +6336,7 @@ def t_strat_plain_7275_static():
     src = _read("web_dashboard.py")
     rp = src.split("function renderPositions(s){", 1)[1].split("function renderSettings(s){", 1)[0]
     rn = src.split("function renderSymbolPnl(s){", 1)[1].split("/* ---------- 우측 하단 로그", 1)[0]
-    sc = src.split("function stratChip(kind, name, title){", 1)[1].split("function logStratName(", 1)[0]
+    sc = src.split("function stratChip(kind, name, title, mode){", 1)[1].split("function logStratName(", 1)[0]
     mp = re.search(r"const head = `<colgroup>(.*?)</colgroup>`" , rp)
     pcls = re.findall(r'<col class="([^"]+)">', mp.group(1)) if mp else []
     check("#7275 보유종목 열 — colgroup 전략(pc-strat) 맨 앞 7열(모드 열 없음) · 헤더 `전략 | 종목 | 수량 | 평단 | 수익률 | 수익금액 | 매수일` · 빈 행 colspan 7 · 모드 배지(mode-chip) 없음 · 행 data-mode 유지 · CSS pc-mode 삭제·pc-strat 26%",
@@ -6362,7 +6362,7 @@ def t_strat_plain_7275_static():
     check("#7275 종목별 실현손익 데이터 행 — 첫 셀 전략(stratChip) → 종목 → 매매 순서 · 모드 배지 셀 삭제",
           0 <= n_end < n_name < n_trades, f"{n_end},{n_name},{n_trades}")
     check("#7275 전략 배지 박스 전면 해제 — stratChip 이 .sb 대신 `.st-plain` 플레인 텍스트(그룹 색 글자만) 반환 · CSS .st-plain 배경·테두리·패딩·border-radius 없음 · 체결·미체결·보유종목·종목별 실현손익 모두 같은 stratChip 사용 · 상세 `.sb-name` 말줄임·툴팁 유지",
-          'class="st-plain ${pcls} sb-name"' in sc and 'class="sb ' not in sc and "sb-sw" not in sc and "sb-sc" not in sc and "sb-mn" not in sc
+          'class="st-plain ${pcls}${mcls} sb-name"' in sc and 'class="sb ' not in sc and "sb-sw" not in sc and "sb-sc" not in sc and "sb-mn" not in sc
           and '.st-plain{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}' in src
           and '.st-plain.sp-sw{color:#d8bd7a}' in src and '.st-plain.sp-sc{color:#b3a8ff}' in src and '.st-plain.sp-mn{color:#8fd0bd}' in src
           and "background" not in src.split(".st-plain{", 1)[1].split("\n", 1)[0]
@@ -6373,6 +6373,66 @@ def t_strat_plain_7275_static():
     check("#7275 docs/UI_RULES.md — 제11조에 보유종목·종목별 실현손익 모드 열 제거·전략 열 맨 앞 · 표 안 전략 칸은 배지 박스 없는 플레인 텍스트 기준 추가",
           "## 11. 체결·미체결·보유종목·종목별 실현손익 내역" in rules and "플레인 텍스트" in rules
           and "보유종목`·`종목별 실현손익` `#7275`" in rules, "")
+
+
+def t_strat_mode_color_7370_static():
+    print("\n[32-2] #7370 전략 플레인 텍스트 글자색 = 기존 모드 색상(가상 초록·모의 파랑·실전 실전 색)")
+    src = _read("web_dashboard.py")
+    rules = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "UI_RULES.md"), encoding="utf-8").read()
+    rp = src.split("function renderPositions(s){", 1)[1].split("function renderSettings(s){", 1)[0]
+    rn = src.split("function renderSymbolPnl(s){", 1)[1].split("/* ---------- 우측 하단 로그", 1)[0]
+    rf = src.split("function renderFills(s){", 1)[1].split("function renderUnfilled(s){", 1)[0]
+    ru = src.split("function renderUnfilled(s){", 1)[1].split("function renderSymbolPnl(s){", 1)[0]
+    sc = src.split("function stratModeCls(m){", 1)[1].split("function logStratName(", 1)[0]
+    check("#7370 CSS — :root 모드 색 변수(--mode-dry:#bfe6d3·--mode-live:#c2d9f5·--mode-real:#f2cdd1)를 기존 .mode-chip.mode-* 와 .st-plain.sp-* 가 함께 재사용 · 모드 색은 그룹 색 규칙 뒤에 선언(모드가 우선)",
+          "--mode-dry:#bfe6d3; --mode-live:#c2d9f5; --mode-real:#f2cdd1;" in src
+          and ".mode-chip.mode-dry{color:var(--mode-dry);" in src
+          and ".mode-chip.mode-live{color:var(--mode-live);" in src
+          and ".mode-chip.mode-real{color:var(--mode-real);" in src
+          and ".st-plain.sp-dry{color:var(--mode-dry)}" in src
+          and ".st-plain.sp-live{color:var(--mode-live)}" in src
+          and ".st-plain.sp-real{color:var(--mode-real)}" in src
+          and src.index(".st-plain.sp-mn{color:#8fd0bd}") < src.index(".st-plain.sp-dry{color:var(--mode-dry)}")
+          and src.index(".st-plain.sp-dry{color:var(--mode-dry)}") < src.index(".st-plain.sp-real{color:var(--mode-real)}"), "")
+    check("#7370 stratChip — 4번째 인자 mode 를 stratModeCls 로 매핑해 .st-plain 에 sp-dry/sp-live/sp-real 클래스 추가 · 모드가 없거나 모르는 값이면 빈 클래스(그룹 색 폴백) · 박스 해제 속성은 그대로",
+          "function stratModeCls(m){" in src and "function stratChip(kind, name, title, mode){" in src
+          and "const mcls = stratModeCls(mode);" in sc
+          and 'class="st-plain ${pcls}${mcls} sb-name"' in sc
+          and 'return " sp-real";' in sc and 'return " sp-live";' in sc and 'return " sp-dry";' in sc
+          and 'return "";' in sc and 't === "mock"' in sc
+          and ".st-plain{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}" in src
+          and "background" not in src.split(".st-plain{", 1)[1].split("\n", 1)[0], "")
+    check("#7370 표 4곳 — 보유종목(normMode(p.mode || md))·체결내역(fmd(f))·미체결내역(md)·종목별 실현손익(pmd(r)) 이 stratChip 4번째 인자로 행 모드를 전달 · 시간별 표(stratChip(r.strategy, ... , \"매도 전략\"))는 모드 없이 그룹 색 폴백 유지",
+          'stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략", normMode(p.mode || md))' in rp
+          and 'stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"), fmd(f))' in rf
+          and 'stratChip(o.strategy || rowStrategy(o.code, o.note), o.strategy_name || strategyNameFor(o, o.side, o.strategy === "scalp" ? "scalp" : "swing"), (isSell ? "매도 전략" : "매수 전략"), md)' in ru
+          and 'stratChip(r.strategy || rowStrategy(r.code, ""), (r.strategy_names && r.strategy_names.length ? r.strategy_names.join(" · ") : strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing")), "매도 전략", pmd(r))' in rn
+          and 'stratChip(r.strategy, r.strategy_name || strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing"), "매도 전략")' in src
+          and 'function tlRow(' in src and 'stratChip(lsnm.kind === "manual" ? "manual" : (lst || "swing"), lsnm.name, "전략")' in src, "")
+    check("#7370 docs/UI_RULES.md — 제11조에 '전략 플레인 텍스트 글자색 = 기존 모드 색상 기준(가상 초록·모의 파랑·실전 실전 색)'·모드 모르면 그룹 색 폴백 보강",
+          "## 11. 체결·미체결·보유종목·종목별 실현손익 내역 (`#6757`·`#7275`·`#7370`)" in rules
+          and "`전략` 플레인 텍스트 글자색 = 기존 `모드` 색상 기준" in rules
+          and "--mode-dry" in rules and "--mode-live" in rules and "--mode-real" in rules
+          and "그룹 글자색으로 안전 폴백" in rules, "")
+    # stratModeCls JS 실행 검증 (node 있으면)
+    node = shutil.which("node")
+    if node and "function stratModeCls(m){" in src:
+        a = src.index("function stratModeCls(m){")
+        b = src.index("function stratChip(", a)
+        fn = src[a:b]
+        cases = ["dry", "live", "real", "mock", "paper", "가상", "모의", "실전", "weird", "", None]
+        js = fn + "\nconst C=" + json.dumps(cases, ensure_ascii=False) + ";console.log(JSON.stringify(C.map(c => stratModeCls(c))));"
+        try:
+            o = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=15)
+            got = json.loads(o.stdout.strip().splitlines()[-1]) if o.returncode == 0 and o.stdout.strip() else []
+        except Exception:
+            got = []
+        want = [" sp-dry", " sp-live", " sp-real", " sp-live", " sp-live", " sp-dry", " sp-live", " sp-real", "", "", ""]
+        check("#7370 stratModeCls JS 실행 — dry/가상→sp-dry · live/mock/paper/모의→sp-live · real/실전→sp-real · 모르는 값·빈 값은 빈 문자열(그룹 색 폴백)",
+              got == want, f"got={got}")
+    else:
+        check("#7370 stratModeCls 정적 — 모르는 값·빈 값은 빈 문자열 폴백",
+              'if (!t) return "";' in sc and 'return "";' in sc, "")
 
 
 def main():
@@ -6412,6 +6472,7 @@ def main():
     t_fill_marker_gap_nxt_5853()
     t_fills_pnl_col_width_6094()
     t_strat_plain_7275_static()
+    t_strat_mode_color_7370_static()
     t_crosshair_axis_badge_6192()
     t_orderline_guard_6141()
     t_tpsl_label_zero_guard_6696()

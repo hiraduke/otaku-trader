@@ -16932,7 +16932,7 @@ def t_strat_plain_cols_7275_ui():
     src = open(DASH, encoding="utf-8").read()
     rp = src.split("function renderPositions(s){", 1)[1].split("function renderSettings(s){", 1)[0]
     rn = src.split("function renderSymbolPnl(s){", 1)[1].split("/* ---------- 우측 하단 로그", 1)[0]
-    sc = src.split("function stratChip(kind, name, title){", 1)[1].split("function logStratName(", 1)[0]
+    sc = src.split("function stratChip(kind, name, title, mode){", 1)[1].split("function logStratName(", 1)[0]
     # ---------------- 1) 정적 검사
     check("#7275 정적 — 보유종목·종목별 실현손익 헤더 `전략`이 첫 열(모드 열 없음) · 빈 행 colspan 7/6 · 두 함수에 mode-chip 없음 · 행 data-mode 유지",
           '<th class="c-ctr">전략</th><th>종목</th><th class="num">수량</th><th class="num">평단</th><th class="num">수익률</th><th class="num">수익금액</th><th class="c-ctr">매수일</th>' in rp
@@ -16945,7 +16945,7 @@ def t_strat_plain_cols_7275_ui():
           and '#pnlTable th:nth-child(1){width:31%}' in src and '#pnlTable th:nth-child(7)' not in src,
           "")
     check("#7275 정적 — stratChip 이 배지 박스(.sb) 없이 플레인 텍스트(.st-plain + 그룹 색 글자) 반환 · CSS 에 배경·테두리·패딩·border-radius 없음 · docs/UI_RULES.md 에 #7275 기준 반영",
-          'class="st-plain ${pcls} sb-name"' in sc and 'class="sb ' not in sc
+          'class="st-plain ${pcls}${mcls} sb-name"' in sc and 'class="sb ' not in sc
           and '.st-plain{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}' in src
           and '.st-plain.sp-sw{color:#d8bd7a}' in src and '.st-plain.sp-sc{color:#b3a8ff}' in src and '.st-plain.sp-mn{color:#8fd0bd}' in src
           and '#7275' in open(os.path.join(HERE, "docs", "UI_RULES.md"), encoding="utf-8").read(), "")
@@ -17036,6 +17036,116 @@ def t_strat_plain_cols_7275_ui():
         import traceback
         traceback.print_exc()
         check("#7275 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pg: pg.close()
+        except Exception:
+            pass
+        try:
+            if browser: browser.close()
+        except Exception:
+            pass
+        try:
+            if p: p.stop()
+        except Exception:
+            pass
+
+
+def t_strat_mode_color_7370_ui():
+    """#7370 전략 플레인 텍스트 글자색 = 기존 모드 색상(가상 초록·모의 파랑·실전 실전 색) · 모드 없는 호출은 그룹 색 폴백."""
+    print("\n[15-2d] #7370 전략 플레인 텍스트 글자색 = 기존 모드 색상 (1440)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        print("  SKIP  Playwright 없음:", e)
+        return
+    errors = []
+    p = browser = pg = None
+    try:
+        p = sync_playwright().start()
+        browser = p.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.6)
+        r = pg.evaluate("""(() => {
+            const mk = (mode, code, nm, strat, sname, extra) => Object.assign({code, name: nm, strategy: strat, strategy_name: sname, mode}, extra || {});
+            const s = {mode: 'dry', settings: {}, tables_by_mode: {
+              dry: {
+                positions: [mk('dry', '005930', '삼성전자', 'swing', 'RSI 돌파 매수', {qty:10, avg_price:70000, current:72000, ret_pct:2.86, pnl_amount:20000, opened_date:'20261224', held_days:5})],
+                realized_by_symbol: [{code:'005930', name:'삼성전자', strategy:'swing', strategy_names:['RSI 돌파 매수'], trades:2, wins:1, losses:1, ret_pct:1.25, pnl:12000, mode:'dry'}],
+                fills: [mk('dry', '005930', '삼성전자', 'swing', 'RSI 돌파 매수', {ts:'2026-12-31T09:10:00', trade_date:'20261231', side:'sell', side_label:'매도', qty:10, price:72000, amount:720000, pnl:20000, reason:'전략매도[RSI 돌파 매수]'})],
+                unfilled: [{odno:'1', ts:'2026-12-31T09:20:00', trade_date:'20261231', code:'005930', name:'삼성전자', side:'buy', qty:10, remaining:10, price:70000, status:'접수', source:'manual', mode:'dry', note:'수동 매수(대시보드, 지정가)'}]
+              },
+              live: {
+                positions: [mk('live', '000660', 'SK하이닉스', 'scalp', '단타 돌파', {qty:3, avg_price:180000, current:175000, ret_pct:-2.78, pnl_amount:-15000, opened_date:'20261227', held_days:2})],
+                realized_by_symbol: [{code:'000660', name:'SK하이닉스', strategy:'scalp', strategy_names:['단타 돌파'], trades:3, wins:1, losses:2, ret_pct:-1.5, pnl:-15000, mode:'live'}],
+                fills: [mk('live', '000660', 'SK하이닉스', 'scalp', '단타 돌파', {ts:'2026-12-31T09:05:00', trade_date:'20261231', side:'buy', side_label:'매수', qty:3, price:180000, amount:540000, pnl:0, reason:'전략매수[단타 돌파]'})],
+                unfilled: [{odno:'2', ts:'2026-12-31T09:15:00', trade_date:'20261231', code:'000660', name:'SK하이닉스', side:'sell', strategy:'scalp', qty:3, remaining:3, price:182000, status:'접수', source:'bot', mode:'live', note:'전략매도[단타 돌파]'}]
+              },
+              real: {
+                positions: [mk('real', '229640', 'LS에코에너지', 'manual', '수동 매수', {qty:12, avg_price:58000, current:59900, ret_pct:3.28, pnl_amount:22800, opened_date:'20261226', held_days:3})],
+                realized_by_symbol: [{code:'229640', name:'LS에코에너지', strategy:'manual', strategy_names:['수동 매도'], trades:1, wins:1, losses:0, ret_pct:3.28, pnl:22800, mode:'real'}],
+                fills: [mk('real', '229640', 'LS에코에너지', 'manual', '수동 매도', {ts:'2026-12-31T09:01:00', trade_date:'20261231', side:'sell', side_label:'매도', qty:12, price:59900, amount:718800, pnl:22800, reason:'수동 매도'})],
+                unfilled: [{odno:'3', ts:'2026-12-31T09:02:00', trade_date:'20261231', code:'229640', name:'LS에코에너지', side:'buy', strategy:'manual', qty:5, remaining:5, price:58000, status:'접수', source:'manual', mode:'real', note:'수동 매수'}]
+              }
+            }};
+            const orig = state, oF = TBLF.mode, oTab = (typeof midTab !== 'undefined') ? midTab : 'pos';
+            state = s; TBLF.mode = 'all'; showPage('main'); showMidTab('pos');
+            renderPositions(s); renderSymbolPnl(s); renderFills(s); renderUnfilled(s);
+            const cs = el => getComputedStyle(el);
+            const cells = (wrap, id) => {
+              const tbl = document.querySelector(wrap + ' #' + id);
+              if (!tbl) return {missing: true};
+              const rows = [...tbl.querySelectorAll('tbody tr')].filter(tr => !tr.classList.contains('empty-row'));
+              return {rows: rows.map(tr => {
+                const sp = tr.children[0] ? tr.children[0].querySelector('.st-plain') : null;
+                const c = sp ? cs(sp) : null;
+                return {mode: tr.dataset.mode, txt: sp ? sp.innerText.trim() : '', cls: sp ? sp.className : '',
+                        color: c ? c.color : '', bg: c ? c.backgroundColor : '', bw: c ? c.borderTopWidth : '', pad: c ? c.paddingLeft : '', rad: c ? c.borderTopLeftRadius : ''};
+              }),
+              over: tbl.scrollWidth > tbl.clientWidth + 1};
+            };
+            const out = {pos: cells('#posWrap', 'posTable'), pnl: cells('#pnlWrap', 'pnlTable'), fill: cells('#fillWrap', 'fillTable'), unf: cells('#unfWrap', 'unfTable')};
+            // 모드 없는 호출(시간별 표·로그) → 그룹 색 폴백 · 모르는 모드 → 폴백
+            const d = document.createElement('div');
+            d.innerHTML = stratChip('swing', '시간별 전략', '매도 전략') + '|' + stratChip('scalp', '모르는 모드', '매도 전략', 'weird') + '|' + stratChip('manual', '빈 모드', '매도 전략', '');
+            document.body.appendChild(d);
+            const sp = [...d.querySelectorAll('.st-plain')];
+            out.fallback = sp.map(el => ({color: cs(el).color, cls: el.className}));
+            // 직접 호출로 모드 매핑 확인 (mock/가상/모의/실전 포함)
+            d.innerHTML = stratChip('swing', 'a', 't', 'mock') + '|' + stratChip('swing', 'b', 't', '가상 연습') + '|' + stratChip('swing', 'c', 't', '모의 매매') + '|' + stratChip('swing', 'd', 't', '실전');
+            out.direct = [...d.querySelectorAll('.st-plain')].map(el => cs(el).color);
+            d.remove();
+            out.vars = {dry: cs(document.documentElement).getPropertyValue('--mode-dry').trim(), live: cs(document.documentElement).getPropertyValue('--mode-live').trim(), real: cs(document.documentElement).getPropertyValue('--mode-real').trim()};
+            state = orig; TBLF.mode = oF; showMidTab(oTab || 'pos');
+            renderPositions(orig); renderSymbolPnl(orig); renderFills(orig); renderUnfilled(orig);
+            return out;
+        })()""")
+        GREEN, BLUE, REAL = "rgb(191, 230, 211)", "rgb(194, 217, 245)", "rgb(242, 205, 209)"
+        # #bfe6d3 rgb(191,230,211) · #c2d9f5 rgb(194,217,245) · #f2cdd1 rgb(242,205,209) · #d8bd7a rgb(216,189,122) · #b3a8ff rgb(179,168,255) · #8fd0bd rgb(143,208,189)
+        for key, label in [("pos", "보유종목"), ("pnl", "종목별 실현손익"), ("fill", "체결내역"), ("unf", "미체결내역")]:
+            c = r[key]
+            rows = c.get("rows") or []
+            by = {x["mode"]: x for x in rows}
+            check(f"#7370 실화면(1440×900) {label} — 행 모드별 전략 글자색이 기존 모드 색상과 동일(가상 {GREEN} · 모의 {BLUE} · 실전 {REAL}) · 박스(배경 투명·테두리 0·패딩 0·radius 0)는 해제 유지 · sp-dry/sp-live/sp-real 클래스 부여 · 가로 넘침 0",
+                  len(rows) == 3 and set(by.keys()) == {"dry", "live", "real"}
+                  and by["dry"]["color"] == GREEN and by["live"]["color"] == BLUE and by["real"]["color"] == REAL
+                  and all(x["bg"] == "rgba(0, 0, 0, 0)" and x["bw"] == "0px" and x["pad"] == "0px" and x["rad"] == "0px" for x in rows)
+                  and "sp-dry" in by["dry"]["cls"] and "sp-live" in by["live"]["cls"] and "sp-real" in by["real"]["cls"]
+                  and not c["over"], str(c)[:460])
+        fb = r["fallback"]
+        check("#7370 실화면 — 모드가 없거나 모르는 값(시간별 표·로그 등 무모드 호출·weird·빈 값)은 sp- 모드 클래스 없이 기존 그룹 글자색으로 안전 폴백(스윙 rgb(216,189,122) · 단타 rgb(179,168,255) · 수동 rgb(143,208,189))",
+              [x["color"] for x in fb] == ["rgb(216, 189, 122)", "rgb(179, 168, 255)", "rgb(143, 208, 189)"]
+              and all("sp-dry" not in x["cls"] and "sp-live" not in x["cls"] and "sp-real" not in x["cls"] for x in fb), str(fb))
+        check("#7370 실화면 — mock=모의(파랑)·가상 연습=초록·모의 매매=파랑·실전=실전 색 · :root 모드 색 변수 재사용",
+              r["direct"] == [BLUE, GREEN, BLUE, REAL]
+              and r["vars"] == {"dry": "#bfe6d3", "live": "#c2d9f5", "real": "#f2cdd1"}, str(r.get("direct")) + str(r.get("vars")))
+        check("#7370 실화면 페이지 오류 0건", not errors, str(errors[:2])[:160])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("#7370 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
     finally:
         try:
             if pg: pg.close()
@@ -17152,6 +17262,7 @@ def t_watchlist_upper_crown_7356_ui():
             pass
 
 
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     started = launch()
@@ -17171,6 +17282,7 @@ def main():
         t_sf_row_align_7028_ui()
         t_strat_plain_cols_7275_ui()
         t_search_split_sort_chart_7353_ui()
+        t_strat_mode_color_7370_ui()
         t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()

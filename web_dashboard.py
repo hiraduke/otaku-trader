@@ -10323,6 +10323,7 @@ HTML = r"""<!DOCTYPE html>
   --line:rgba(255,255,255,.045); --line2:rgba(255,255,255,.075);
   --text:#dde2e8; --muted:#8b929b; --dim:#636b75; --accent:#5b7fa8;
   --up:#c8656f; --down:#5f87b8; --green:#58a189; --amber:#b79a52;
+  --mode-dry:#bfe6d3; --mode-live:#c2d9f5; --mode-real:#f2cdd1;
 }
 *{box-sizing:border-box}
 /* 굵기 통일: 제목·수치는 500, 강조(b/strong)만 600 — 눈 편한 무게 */
@@ -10398,6 +10399,10 @@ button,input,select{font-family:inherit;font-size:12px}
 .st-plain.sp-sw{color:#d8bd7a}
 .st-plain.sp-sc{color:#b3a8ff}
 .st-plain.sp-mn{color:#8fd0bd}
+/* #7370 전략 플레인 텍스트 글자색 = 기존 모드 배지 색상(가상 초록 · 모의 파랑 · 실전 실전 색) — 모드 클래스가 있으면 그룹 색보다 우선 */
+.st-plain.sp-dry{color:var(--mode-dry)}
+.st-plain.sp-live{color:var(--mode-live)}
+.st-plain.sp-real{color:var(--mode-real)}
 .real-warn{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;color:#ffe1e4;background:#7a2b34;border:1px solid #a34a54;border-radius:4px;padding:2px 7px;white-space:nowrap}
 .real-warn[hidden]{display:none}
 body.real-mode .topbar{border-bottom-color:#8a323d}
@@ -12182,9 +12187,9 @@ table.dt.dock-table td.c-ctr,table.dt.dock-table th.c-ctr{text-align:center}
 table.dt.dock-table td.l{text-align:left}
 .ret-list-head[hidden]{display:none}
 .mode-chip{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11.5px;border:1px solid var(--line2)}
-.mode-chip.mode-dry{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
-.mode-chip.mode-live{color:#c2d9f5;border-color:#2f5590;background:#111f33}
-.mode-chip.mode-real{color:#f2cdd1;border-color:#8a3f49;background:#2a1418}
+.mode-chip.mode-dry{color:var(--mode-dry);border-color:#2f6b57;background:#12241d}
+.mode-chip.mode-live{color:var(--mode-live);border-color:#2f5590;background:#111f33}
+.mode-chip.mode-real{color:var(--mode-real);border-color:#8a3f49;background:#2a1418}
 .logbox .tl-row{cursor:default}
 /* #2469 상단 WS 연결 상태 한 칸 */
 .hdr-ws{flex:0 0 auto;font-size:11.5px;padding:2px 7px;border-radius:5px;white-space:nowrap;border:1px solid var(--line2);line-height:1.35}
@@ -12479,9 +12484,9 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .tbl-mode-sel option[value="live"]{color:#86aad4}
 .tbl-mode-sel option[value="real"]{color:#d9949c}
 .mode-chip{display:inline-block;padding:0 6px;border-radius:4px;font-size:11.5px;line-height:1.55;border:1px solid var(--line2);white-space:nowrap}
-.mode-chip.mode-dry{color:#bfe6d3;border-color:#2f6b57;background:#12241d}
-.mode-chip.mode-live{color:#c2d9f5;border-color:#2f5590;background:#111f33}
-.mode-chip.mode-real{color:#f2cdd1;border-color:#8a3f49;background:#2a1418}
+.mode-chip.mode-dry{color:var(--mode-dry);border-color:#2f6b57;background:#12241d}
+.mode-chip.mode-live{color:var(--mode-live);border-color:#2f5590;background:#111f33}
+.mode-chip.mode-real{color:var(--mode-real);border-color:#8a3f49;background:#2a1418}
 /* (3) 잔고 카드 제목 자리 가상/모의/실전 선택 */
 .acct-mode-tabs{display:inline-flex;gap:2px;border:1px solid var(--line2);border-radius:5px;padding:1px;background:#0f1318}
 .acct-mode-tabs button{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--muted);padding:1px 8px;border-radius:3px;cursor:pointer;font-size:12px;line-height:1.5;white-space:nowrap}
@@ -17588,7 +17593,7 @@ function renderPositions(s){
     : `<td class="l pos-name">${nmB(p)}${evalBasisBadge(p)}</td>`;
   wrap.innerHTML = `<table class="dt dock-table" id="posTable">${head}<tbody>` + rows.map(p => `
     <tr class="pos-tr clickable${CH.symbol===p.code?" sel":""}" data-code="${esc(p.code)}" data-mode="${esc(normMode(p.mode || md))}">
-      <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략")}</td>
+      <td class="c-ctr">${stratChip(p.strategy || rowStrategy(p.code, ""), p.strategy_name || strategyNameFor({reason:""}, "buy", p.strategy === "scalp" ? "scalp" : "swing"), "매수 전략", normMode(p.mode || md))}</td>
       ${nameCell(p)}
       <td class="num">${n(p.qty)}주</td>
       <td class="num">${won(p.avg_price)}</td>
@@ -17787,7 +17792,17 @@ function strategyNameFor(it, side, group){
   if (!badTag && reason && !/시뮬레이션|주문|진입|추가매수/.test(reason)) return reason;
   return STRAT_LEGACY_NAME;
 }
-function stratChip(kind, name, title){
+/* #7370: 전략 플레인 텍스트 글자색 — 행의 모드를 기존 모드 배지 색상(가상 초록·모의 파랑·실전 실전 색)에 맞춤.
+   모드가 없거나 알 수 없는 값이면 빈 문자열을 돌려 그룹 글자색(sp-sw/sp-sc/sp-mn)으로 안전 폴백한다. */
+function stratModeCls(m){
+  const t = String(m || "").trim().toLowerCase();
+  if (!t) return "";
+  if (t === "real" || t === "live-real" || t === "실전" || t === "실전매매" || t === "실전 매매") return " sp-real";
+  if (t === "live" || t === "live-paper" || t === "paper" || t === "mock" || t === "모의" || t === "모의매매" || t === "모의 매매") return " sp-live";
+  if (t === "dry" || t === "virtual" || t === "sim" || t === "가상" || t === "가상연습" || t === "가상 연습") return " sp-dry";
+  return "";
+}
+function stratChip(kind, name, title, mode){
   const x = STRAT_LIB[kind] || STRAT_LIB.swing;
   const rawNm = String(name || "").trim();
   /* #5728: 수동 매매·수동 매수·수동 매도 배지는 '수동'으로 간결하게 (전체 이름은 툴팁에 유지) */
@@ -17796,7 +17811,9 @@ function stratChip(kind, name, title){
   const tip = rawNm ? (title ? title + " · " + rawNm : rawNm) : (title || x[0]);
   /* #7275: 전략 글자 박스(배경색·테두리·패딩·border-radius) 해제 — 그룹 색 글자만 남긴 플레인 텍스트 */
   const pcls = (kind === "scalp") ? "sp-sc" : ((kind === "manual") ? "sp-mn" : "sp-sw");
-  return `<span class="st-plain ${pcls} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
+  /* #7370: 모드를 알면 글자색을 기존 모드 색상으로 바꾼다 */
+  const mcls = stratModeCls(mode);
+  return `<span class="st-plain ${pcls}${mcls} sb-name" title="${esc(tip)}">${esc(nm || x[0])}</span>`;
 }
 function logStratName(body){
   const t = String(body || "");
@@ -18068,7 +18085,7 @@ function renderFills(s){
     const fullTs = String(f.ts || "").replace("T", " ");
     const dtTxt = fillDtFull(f.ts, f.trade_date);
     return `<tr class="fill-tr clickable" data-code="${esc(f.code)}" data-mode="${esc(fmd(f))}" title="${esc(f.reason)}">
-      <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"))}</td>
+      <td class="c-ctr">${stratChip(f.strategy || rowStrategy(f.code, f.reason), f.strategy_name || strategyNameFor(f, f.side, f.strategy === "scalp" ? "scalp" : "swing"), (f.side === "sell" ? "매도 전략" : "매수 전략"), fmd(f))}</td>
       <td class="c-ctr fill-dt" title="${esc(fullTs || String(f.trade_date || ""))}">${esc(dtTxt)}</td>
       <td class="c-ctr"><span class="badge ${f.side==="buy"?"info":"ok"}">${esc(f.side_label)}</span></td>
       <td class="l"><b>${esc(f.name||"")}</b></td>
@@ -18112,7 +18129,7 @@ function renderUnfilled(s){
     const tip = [o.odno ? "주문번호 " + o.odno : "", o.status || "", (o.source === "manual" ? "수동 주문" : "자동매매 주문"),
                  `주문 ${n(o.qty)}주`, (Number(o.filled) > 0 ? `체결 ${n(o.filled)}주` : ""), `잔량 ${n(rem)}주`].filter(Boolean).join(" · ");
     return `<tr class="unf-tr" data-code="${esc(o.code || "")}" data-mode="${esc(md)}" data-odno="${esc(o.odno || "")}" title="${esc(tip)}">
-      <td class="c-ctr">${stratChip(o.strategy || rowStrategy(o.code, o.note), o.strategy_name || strategyNameFor(o, o.side, o.strategy === "scalp" ? "scalp" : "swing"), (isSell ? "매도 전략" : "매수 전략"))}</td>
+      <td class="c-ctr">${stratChip(o.strategy || rowStrategy(o.code, o.note), o.strategy_name || strategyNameFor(o, o.side, o.strategy === "scalp" ? "scalp" : "swing"), (isSell ? "매도 전략" : "매수 전략"), md)}</td>
       <td class="c-ctr fill-dt" title="${esc(tsTip)}">${esc(dtTxt)}</td>
       <td class="c-ctr">${side}</td>
       <td class="l"><b>${esc(o.name || "")}</b></td>
@@ -18143,7 +18160,7 @@ function renderSymbolPnl(s){
   const pmd = r => normMode(r.mode || (s && s.mode) || "dry");
   wrap.innerHTML = `<table class="dt dock-table" id="pnlTable">${head}<tbody>` + rows.map(r => `
     <tr class="pnl-tr clickable" data-code="${esc(r.code)}" data-mode="${esc(pmd(r))}">
-      <td class="c-ctr">${stratChip(r.strategy || rowStrategy(r.code, ""), (r.strategy_names && r.strategy_names.length ? r.strategy_names.join(" · ") : strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing")), "매도 전략")}</td>
+      <td class="c-ctr">${stratChip(r.strategy || rowStrategy(r.code, ""), (r.strategy_names && r.strategy_names.length ? r.strategy_names.join(" · ") : strategyNameFor({reason:""}, "sell", r.strategy === "scalp" ? "scalp" : "swing")), "매도 전략", pmd(r))}</td>
       <td class="l"><b>${esc(r.name || "")}</b></td>
       <td class="num">${r.trades}건</td>
       <td class="c-ctr"><b class="up">${r.wins}</b> / <b class="down">${r.losses}</b></td>

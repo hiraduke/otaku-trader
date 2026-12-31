@@ -5654,7 +5654,7 @@ def t11_holdings_logs_4362():
           and '#posTable .pc-mode' not in src and '#posTable .pc-strat{width:26%}' in src
           and '#posTable .pc-ret{width:12%}' in src and '#posTable .pc-pnl{width:16%}' in src
           and '#posTable .pc-date{width:9%}' in src
-          and '#posTable .mode-chip' not in src and 'class="st-plain ${pcls} sb-name"' in src
+          and '#posTable .mode-chip' not in src and 'class="st-plain ${pcls}${mcls} sb-name"' in src
           and '#posTable .pos-held{' in src,
           "")
     check("#4622 → #5762~#5767 정적 — 체결 로그 2줄 정본(1줄 전략명+매수/매도 · 2줄 종목명 수량주 가격원 + 매도 수익률·수익금) · 상단 1줄 탭(자동 스크롤 스위치 숨김 #5656) · 방향 필터는 드롭다운(logSideTabs) · 컬럼 헤더 없음 · 서버 매수전략/평단 보강",
