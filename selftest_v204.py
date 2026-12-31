@@ -10827,6 +10827,116 @@ def t_chart_ind_style_6416_ui():
             pass
 
 
+def t_sf_modal_6602_ui():
+    """#6602 검색 조건 설정 모달 — 관심종목/검색 경계선(z-index 59) 겹침 해소 · 모달 크기 뷰포트 맞춤 확대(94vw×92vh)."""
+    print("\n[15g] #6602 검색 조건 설정 모달 — 경계선 핸들 위로 뚫림 수정(z-index) · 모달 확대(94vw·92vh)")
+    src = open(DASH, encoding="utf-8").read()
+    # ---------------- 1) 정적 검사
+    check("#6602 정적 — #sfEditMask z-index 60(경계선 핸들 .sf-edge-toggle.on 59 · 검색 패널 57 위) · 모달 94vw×92vh(최대 94vw·92vh) · 좁은 화면(<900px) 규칙 유지",
+          '#sfEditMask{z-index:60}' in src and '.sf-edge-toggle.on{z-index:59}' in src
+          and '#stockFinderMask{z-index:57;' in src
+          and '#sfEditMask .sf-edit-modal{width:min(94vw,calc(100vw - 24px));max-width:min(94vw,calc(100vw - 24px));min-width:0;height:min(92vh,calc(100vh - 24px));max-height:min(92vh,calc(100vh - 24px))}' in src
+          and '@media (max-width:900px){#sfEditMask{padding:8px}#sfEditMask .sf-edit-modal{width:calc(100vw - 16px);max-width:calc(100vw - 16px);height:calc(100vh - 16px);max-height:calc(100vh - 16px)}' in src,
+          "")
+    # ---------------- 2) 실화면 — 1440×900 검색 조건 설정 모달 (종목 찾기 패널 열린 상태)
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#6602)", False, f"{type(e).__name__}: {e}")
+        return
+    errors = []
+    pw = browser = pg = None
+    try:
+        pw = sync_playwright().start()
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.4)
+        pg.evaluate("sfOpen()"); time.sleep(1.5)
+        pg.evaluate("SF.selId = ((SF.data.conditions[0] || {}).id) || ''; sfPaintConditions(); sfOpenEditor('edit')")
+        time.sleep(1.0)
+        try:
+            pg.wait_for_function("document.getElementById('ceChartStats') && document.getElementById('ceChartStats').textContent.length > 0", timeout=12000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        SNAP = """(() => {
+          const q = s => document.querySelector(s);
+          const box = el => { if (!el) return null; const b = el.getBoundingClientRect(); return {l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+          const edge = document.getElementById('sfEdgeToggle'), mask = document.getElementById('sfEditMask');
+          const modal = q('#sfEditMask .sf-edit-modal');
+          const eb = edge ? edge.getBoundingClientRect() : null;
+          const ex = eb ? Math.round(eb.left + eb.width / 2) : 0, ey = eb ? Math.round(eb.top + Math.min(20, eb.height / 2)) : 0;
+          const top = (ex && ey) ? document.elementFromPoint(ex, ey) : null;
+          const cv = q('#ceChart');
+          return {vw: innerWidth, vh: innerHeight, modal: box(modal), maskZ: +getComputedStyle(mask).zIndex || 0,
+                  edgeZ: edge ? (+getComputedStyle(edge).zIndex || 0) : 0, edgeOn: !!(edge && edge.classList.contains('on')), edge: box(edge),
+                  hit: top ? {tag: top.tagName, id: top.id, inModal: !!(modal && modal.contains(top))} : null,
+                  cat: box(q('#ceCatalog')), detail: box(q('#ceDetail')), prev: box(q('#sfPrevBox')),
+                  chart: box(q('#ceChartWrap')), canvas: box(cv), canvasImg: cv && cv.width > 0 ? cv.toDataURL().length : 0,
+                  chartStats: (q('#ceChartStats') || {}).textContent || '',
+                  docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+        })()"""
+        r0 = pg.evaluate(SNAP)
+        vw, vh = r0["vw"], r0["vh"]
+        check("#6602 실화면(1440×900) — 검색 조건 설정 모달 위로 관심종목 경계선 핸들이 뚫지 않음: 모달 마스크 z-index 60 > 경계선 핸들 59 · 핸들 위치(elementFromPoint)에서 잡히는 것은 모달 내부 요소(핸들 아님)",
+              r0["maskZ"] == 60 and r0["edgeZ"] == 59 and r0["edgeOn"]
+              and r0["hit"] is not None and r0["hit"]["inModal"] and r0["hit"]["id"] != "sfEdgeToggle",
+              str({k: r0.get(k) for k in ("maskZ", "edgeZ", "edgeOn", "edge", "hit")})[:320])
+        check("#6602 실화면(1440×900) — 모달 크기 확대: 94vw×92vh(1354×828, 92vw~96vw·88vh~92vh 범위) · 뷰포트 안 · 가로 넘침 0 · 지표 목록·조건식·미리보기·타점 차트 모두 모달 안(잘림 0) · 차트 캔버스 그려짐",
+              abs(r0["modal"]["w"] - round(vw * 0.94)) <= 2 and abs(r0["modal"]["h"] - round(vh * 0.92)) <= 2
+              and 0.92 * vw <= r0["modal"]["w"] <= 0.96 * vw and 0.88 * vh <= r0["modal"]["h"] <= 0.92 * vh
+              and r0["modal"]["l"] >= 0 and r0["modal"]["r"] <= vw and r0["modal"]["t"] >= 0 and r0["modal"]["b"] <= vh
+              and r0["docOv"] == 0
+              and all(r0[k] and r0[k]["l"] >= r0["modal"]["l"] and r0[k]["r"] <= r0["modal"]["r"] and r0[k]["t"] >= r0["modal"]["t"] and r0[k]["b"] <= r0["modal"]["b"]
+                      for k in ("cat", "detail", "prev", "chart"))
+              and r0["chart"]["w"] > 900 and r0["chart"]["h"] >= 260
+              and r0["canvasImg"] > 3000 and "매수" in r0["chartStats"],
+              str({k: r0.get(k) for k in ("modal", "cat", "detail", "prev", "chart", "canvasImg", "docOv")})[:380])
+        # 4개 뷰포트 — 모달이 뷰포트의 92~96vw · 88~92vh 범위 안, 넘침 0
+        vp_ok = True
+        vp_detail = {}
+        for w in (1280, 1680, 1920):
+            pg.set_viewport_size({"width": w, "height": 900})
+            time.sleep(0.5)
+            rr = pg.evaluate(SNAP)
+            ok = (rr["maskZ"] > rr["edgeZ"] and 0.92 * w <= rr["modal"]["w"] <= 0.96 * w
+                  and 0.88 * 900 <= rr["modal"]["h"] <= 0.92 * 900
+                  and rr["modal"]["l"] >= 0 and rr["modal"]["r"] <= w and rr["docOv"] == 0
+                  and rr["hit"] is not None and rr["hit"]["inModal"])
+            vp_ok = vp_ok and ok
+            vp_detail[str(w)] = {"ok": ok, "modal": rr["modal"]}
+        pg.set_viewport_size({"width": 1440, "height": 900})
+        time.sleep(0.4)
+        check("#6602 실화면 — 1280/1680/1920 뷰포트에서도 모달 94vw×92vh 범위 안 · 경계선 핸들 위로 안 뚫림 · 가로 넘침 0",
+              vp_ok, str(vp_detail)[:320])
+        # 모달 닫으면 경계선 핸들은 다시 클릭 가능(검색 패널 닫기)
+        pg.evaluate("sfCloseEditor()"); time.sleep(0.4)
+        pg.evaluate("sfPlacePanel()"); time.sleep(0.3)
+        pg.evaluate("document.getElementById('sfEdgeToggle').click()"); time.sleep(0.5)
+        closed_ok = pg.evaluate("!SF.open && !document.getElementById('stockFinderMask').classList.contains('on')")
+        check("#6602 실화면 — 모달을 닫으면 관심종목 경계선 핸들이 정상 동작(클릭 시 검색 패널 닫힘) · 페이지 오류 0건",
+              closed_ok and not errors, str(errors[:3])[:200])
+        try: pg.close()
+        except Exception: pass
+        try: browser.close()
+        except Exception: pass
+        try: pw.stop()
+        except Exception: pass
+    except Exception as e:  # noqa: BLE001
+        check("#6602 실화면 검증 실행", False, f"{type(e).__name__}: {e}")
+        try:
+            if pg: pg.close()
+        except Exception: pass
+        try:
+            if browser: browser.close()
+        except Exception: pass
+        try:
+            if pw: pw.stop()
+        except Exception: pass
+
+
 def t_ui_followup_5592_5796_ui():
     """#5592·#5593 관심종목 상단 공간 정리 · #5597·#5598 분봉 라벨 '선택' · #5789 타점 전략명 체크(기본 OFF) · #5796·#5797 빠른주문 단일 드롭다운 [● 수동 ▾]."""
     print("\n[15e] #5592·#5593·#5597·#5598·#5789·#5796·#5797 후속 UI 4건 — 관심종목 공간 정리 · 분봉 라벨 · 타점 전략명 체크 · 빠른주문 단일 드롭다운")
@@ -16146,6 +16256,7 @@ def main():
         t_watchlist_unified_5360_ui()
         t_chart_ind_lines_971_975_ui()
         t_chart_ind_style_6416_ui()
+        t_sf_modal_6602_ui()
         t_ui_followup_5592_5796_ui()
         t_ui_rules_6009_6016_ui()
         t_hover_tooltip_bg_6257()

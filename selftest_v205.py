@@ -2581,7 +2581,7 @@ def t_stock_finder_search():
           and re_.MAX_ROWS == 28 and re_.MAX_ROWS >= 11, f"MAX_ROWS={re_.MAX_ROWS}")
     check("#5259·#5264 좌측 잘림 수정 + 타점차트 포함 — 모달 폭을 뷰포트 안으로 제한 · ce 3열은 지표 목록|조건식 2열 · 타점차트(#ceChartWrap)는 숨기지 않고 표시·재계산 · 차트 리사이즈 재맞춤",
           '#sfEditMask{padding:12px;justify-content:center;overflow:auto}' in src
-          and '#sfEditMask .sf-edit-modal{width:min(1080px,calc(100vw - 24px));max-width:min(1080px,calc(100vw - 24px));min-width:0;height:min(900px,calc(100vh - 24px));max-height:calc(100vh - 24px)}' in src
+          and '#sfEditMask .sf-edit-modal{width:min(94vw,calc(100vw - 24px));max-width:min(94vw,calc(100vw - 24px));min-width:0;height:min(92vh,calc(100vh - 24px));max-height:min(92vh,calc(100vh - 24px))}' in src
           and '#sfEditMask .ce-3col{grid-template-columns:260px minmax(0,1fr)}' in src
           and '#sfEditMask .ce-topbar,#sfEditMask .ce-list-col,#sfEditMask .ce-ex-card,' in src
           and '#sfEditMask .ce-chart{min-width:0;min-height:260px}' in src
@@ -5006,7 +5006,7 @@ def t_finder_5259_editor_compat():
               and 'box.id = "sfPrevBox"' in src and 'box.className = "sf-prevbox"' in src
               and 'id="cePreviewSide"' in src and 'id="ceSentence"' in src
               and '#sfEditMask .ce-chart{min-width:0;min-height:260px}' in src
-              and '#sfEditMask .sf-edit-modal{width:min(1080px,calc(100vw - 24px))' in src
+              and '#sfEditMask .sf-edit-modal{width:min(94vw,calc(100vw - 24px))' in src
               and 'id="sfEditMask"' in html and 'id="sfEditBody"' in html and 'id="sfRows"' not in html, "")
     finally:
         shutil.rmtree(d, ignore_errors=True)

@@ -14718,7 +14718,7 @@ __FOUR_SLOT_UI_BODY__
 .sf-edge-toggle{position:fixed;top:0;width:8px;height:100px;transform:translateX(-50%);background:transparent;border:0;margin:0;padding:0;cursor:pointer;z-index:11}
 .sf-edge-toggle.on{z-index:59}
 .sf-edge-toggle[hidden]{display:none!important}
-#sfEditMask{z-index:58}
+#sfEditMask{z-index:60}  /* #6602 종목 찾기 경계선 핸들(.sf-edge-toggle.on 59)·검색 패널(57) 위 — 모달 위로 경계선이 뚫고 올라오지 않게 */
 .sf-modal{max-width:860px;width:100%;padding:0;display:flex;flex-direction:column;max-height:90vh;overflow:hidden}
 .sf-modal.sf-edit-modal{max-width:1080px}
 .sf-head{display:flex;align-items:center;gap:8px;padding:0 8px 0 4px;border-bottom:1px solid var(--line2);flex:0 0 auto;flex-wrap:nowrap;min-height:42px}
@@ -14774,7 +14774,7 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
 /* #5259 검색 조건 설정 — 중복 sf* 편집기를 걷어내고 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"] · ce-*)를 종목 찾기 모드로 그대로 재사용.
    좌측 잘림 없음: 모달 폭을 뷰포트 안(min(1080px, 100vw - 24px))으로 제한하고, 안쪽 ce 3열은 목록 열을 접어 지표 목록 | 조건식 2열로 쓴다 */
 #sfEditMask{padding:12px;justify-content:center;overflow:auto}
-#sfEditMask .sf-edit-modal{width:min(1080px,calc(100vw - 24px));max-width:min(1080px,calc(100vw - 24px));min-width:0;height:min(900px,calc(100vh - 24px));max-height:calc(100vh - 24px)}
+#sfEditMask .sf-edit-modal{width:min(94vw,calc(100vw - 24px));max-width:min(94vw,calc(100vw - 24px));min-width:0;height:min(92vh,calc(100vh - 24px));max-height:min(92vh,calc(100vh - 24px))}  /* #6602 뷰포트에 맞게 확대(94vw×92vh) — 지표 목록·조건식·타점 차트 여유 */
 #sfEditMask .sf-edit-body{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1 1 auto;padding:0;overflow:hidden}
 #sfEditMask .sf-edit-body > .se-tabbody{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden}
 #sfEditMask .ce-topbar,#sfEditMask .ce-list-col,#sfEditMask .ce-ex-card,
