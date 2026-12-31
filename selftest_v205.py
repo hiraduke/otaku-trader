@@ -1841,8 +1841,8 @@ def t_strategy_tab_inline_eztp():
                 "기간 최고가와 같다", "기간 최저가와 같다",
                 "종가가 시가~종가 ○% 지점 이상", "저가가 고가~저가 ○% 지점 이상", "종가가 종가~평균단가 ○% 지점 이상",
                 "고가~저가 차이가 시가~종가 차이의 +○% 이상", "고가~저가 차이가 ○원 이상",
-                "거래량이 ○주 이상", "거래량이 직전 봉 ○% 이상", "거래대금이 ○원 이상",
-                "거래량이 ○봉 평균거래량 +○% 이상", "거래대금이 ○봉 평균거래대금 +○% 이상", "○봉 평균거래대금이 ○원 이상",
+                "거래량이 ○주 이상", "거래량이 직전 봉 ○% 이상", "거래대금이 ○억 이상",
+                "거래량이 ○봉 평균거래량 +○% 이상", "거래대금이 ○봉 평균거래대금 +○% 이상", "○봉 평균거래대금이 ○억 이상",
                 "전봉 대비 ○% 이상 올랐다", "전봉 대비 등락률이 ○~○% 사이",
                 "상단 위", "하단 아래", "상단 돌파", "하단 이탈", "중심선 위", "중심선 아래", "상단 위 ○~○% 사이",
                 "하단 아래 ○~○% 사이", "VWMA 위", "VWMA 아래", "VWMA ○~○% 사이", "VWMA와 같다",
@@ -1853,6 +1853,30 @@ def t_strategy_tab_inline_eztp():
     miss = [x for x in need_tpl if x not in tpl_labels]
     check("EZTP 조건 리스트 — 기준서(#5323·#5326) 템플릿 52종 + #5385 계좌 3종 라벨 100% 포함(총 59개 템플릿)",
           not miss and len(p["templates"]) >= 52, f"n={len(p['templates'])} missing={miss[:6]}")
+    # #7006~#7007 거래대금·평균거래대금 같은 원 단위 금액 지표는 화면 표시·입력을 억 단위로(저장·계산 값은 원 단위 그대로 × 100,000,000 왕복)
+    check("#7006~#7007 정적 — 거래대금·평균거래대금 등 원 단위 금액 지표를 화면에서 억 단위로 표시/입력(ezEokKey·EZ_EOK_MUL 100000000 · ezEokShow 원→억 · ezEokWon 억→원 · ezRightText 억 표기 · ceRenderEztpDetail 값/단위 · ceOnFieldInput 입력 환산) · 내부 저장값·템플릿 단위·엔진 계산은 원 단위 호환 유지",
+          'const EZ_EOK_MUL = 100000000;' in src and 'const EZ_EOK_KEYS = {trade_value: 1, avg_trade_value: 1};' in src
+          and 'function ezEokKey(' in src and 'function ezEokShow(' in src and 'function ezEokWon(' in src
+          and 'const eok = ezEokKey((e.left || {}).item);' in src and 'const u = eok ? "억" : (r.unit || ezItem((e.left || {}).item).unit || "원");' in src
+          and 'const eokVal = right.kind === "value" && ezEokKey(left.item);' in src
+          and 'const unit = right.kind === "value" ? (eokVal ? "억" : (right.unit || itL.unit || "원")) : "%";' in src
+          and 'const dispV = eokVal ? ezEokShow(right.value) : right.value;' in src
+          and 'const dispV2 = eokVal ? ezEokShow(right.value2) : right.value2;' in src
+          and 'const v = el.value === "" ? "" : (ezEokKey(e.left.item) ? ezEokWon(el.value) : Number(el.value));' in src
+          and all(it.get("unit") == "원" for it in p["items"] if it["key"] in ("trade_value", "avg_trade_value"))
+          and all(r["right"].get("unit") == "원" for t in p["templates"] if t["id"] in ("trade_value_gte", "avg_trade_value_gte") for r in t["rows"]),
+          "")
+    check("#7011·#7015·#7016 정적 — 검색 조건 설정 모달에서 수식 박스를 좌측 상단(#ceEz3 첫 자식 .sf-formula-top 전폭)으로 옮기고 '선택한 조건 괄호로 묶기'를 수식 머리줄로 이동 · 조건식/미리보기 같은 상단 높이(grid-row 2) · 닫을 때 원래 자리 복원(sfRestoreFormulaHome)",
+          'function sfLayoutFormulaTop()' in src and 'function sfRestoreFormulaHome()' in src and 'let SF_FORMULA_HOME = null;' in src
+          and 'try { sfLayoutFormulaTop(); } catch(e){}' in src and 'try { sfRestoreFormulaHome(); } catch(e){}' in src
+          and '@media (min-width:1401px){\n  #sfEditMask .ce-ez3{grid-template-rows:auto minmax(0,1fr) minmax(300px,48%)}' in src
+          and '#sfEditMask .ce-ez3 > .ce-formula.sf-formula-top{grid-column:1 / -1;' in src
+          and '#sfEditMask .ce-ez3 > .ce-ez3-set{grid-row:2}' in src and '#sfEditMask .ce-ez3 > .ce-ez3-formula{grid-row:2}' in src
+          and '#sfEditMask .ce-ez3 > .ce-chart{grid-row:3}' in src and '#sfEditMask #sfPrevBox{margin-top:0}' in src
+          and 'if (h && wrap && toggle && toggle.parentNode === h) h.insertBefore(wrap, toggle);' in src
+          and src.index('try { sfLayoutFormulaTop(); }') < src.index('sfEnsurePreviewBox();', src.index('function sfOpenEditor('))
+          and src.index('try { sfRestoreFormulaHome(); }') < src.index('sfUnmountCeEditor();', src.index('function sfCloseEditor(')),
+          "")
 
     # 2) EZTP 조건 저장·평가 왕복
     d = tempfile.mkdtemp(prefix="otk_v205_ez_")

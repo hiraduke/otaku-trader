@@ -10266,6 +10266,17 @@ def t_chart_ind_lines_971_975_ui():
           and 'if ($("ceCatFold")) $("ceCatFold").onclick = () => ceCatToggle();' in src
           and 'try { cePlaceCatHandle(); } catch(e){} }, 0);' in src,
           "")
+    check("#6996~#7004 정적 — 검색 조건 설정 모달(#sfEditMask)을 열면 왼쪽 지표 목록 기본 펼침(ceCatModalOpenDefault — 저장값 덮어쓰지 않고 펼침 · 닫을 때 ceCatModalRestore 로 원래 저장 상태 복원 · 수동 토글 ceCatToggle 은 저장 유지)",
+          'const CE_CAT = {key: "kisDashCeCatOpen", open: false, timer: null, modalAuto: false};' in src
+          and 'function ceCatModalOpenDefault(){' in src and 'ceCatSetOpen(true, {save: false, animate: false});' in src
+          and 'function ceCatModalRestore(){' in src and 'ceCatSetOpen(v === "1", {save: false, animate: false});' in src
+          and 'function ceCatToggle(){ CE_CAT.modalAuto = false; ceCatSetOpen(!CE_CAT.open, {}); }' in src
+          and 'try { ceCatModalOpenDefault(); } catch(e){}' in src
+          and 'try { ceCatModalRestore(); } catch(e){}' in src
+          and 'function sfOpenEditor(' in src and 'function sfCloseEditor(' in src
+          and src.index('try { ceCatModalOpenDefault(); }') < src.index('ceRenderAll();', src.index('function sfOpenEditor('))
+          and src.index('try { ceCatModalRestore(); }') < src.index('function sfSaveEditor(', src.index('function sfCloseEditor(')),
+          "")
     # ---------------- 2) 단위 — EZTP 조건 행 지표선 계산(_eztp_overlay_lines)
     random.seed(11)
     bars, px = [], 10000.0
@@ -10580,27 +10591,36 @@ def t_chart_ind_lines_971_975_ui():
         pg.evaluate("""(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }""", temp_cid)
         time.sleep(1.1)
         m0 = pg.evaluate(SNAP)
-        check("#5566 att 975 실화면 — 검색 조건 설정 모달도 같은 단일 CE 편집기(복사본 0: .se-tabbody[data-setabbody=cond]·.ce-3col 각 1개 · 모달 안으로 이동) · 지표 목록 접힘 상태 공유(kisDashCeCatOpen=0 → 0px) · 핸들이 모달 왼쪽 안쪽(l ≤ 모달 안) 18×46 · 가로 넘침 0",
+        check("#5566 att 975·#7004 실화면 — 검색 조건 설정 모달도 같은 단일 CE 편집기(복사본 0: .se-tabbody[data-setabbody=cond]·.ce-3col 각 1개 · 모달 안으로 이동) · #7004 모달을 열면 왼쪽 지표 목록이 기본 펼침(저장값 kisDashCeCatOpen=0 은 그대로 두고 260px · '<' · aria-expanded=true) · 핸들이 모달 왼쪽 안쪽(l ≤ 모달 안) 18×46 · 가로 넘침 0",
               m0["gridN"] == 1 and m0["condN"] == 1 and m0["inModal"] is True and m0["inStrat"] is False
-              and m0["btnInModal"] is True and "cat-collapsed" in m0["gridCls"] and m0["cat"]["w"] == 0
-              and m0["btn"]["w"] == 18 and m0["btn"]["h"] == 46 and m0["btnTxt"] == ">"
+              and m0["btnInModal"] is True and "cat-collapsed" not in m0["gridCls"] and m0["cat"]["w"] == 260
+              and m0["btn"]["w"] == 18 and m0["btn"]["h"] == 46 and m0["btnTxt"] == "<" and m0["btnAria"] == "true"
+              and m0["lsCatOpen"] == "0"
               and m0["modal"]["l"] <= m0["btn"]["l"] and m0["btn"]["r"] <= m0["modal"]["r"] and m0["docOv"] == 0
               and m0["finderMode"] is True,
-              str({k: m0[k] for k in ("gridN", "condN", "inModal", "inStrat", "btnInModal", "gridCls", "cat", "det", "btn", "modal", "docOv")})[:360])
+              str({k: m0[k] for k in ("gridN", "condN", "inModal", "inStrat", "btnInModal", "gridCls", "cat", "det", "btn", "btnTxt", "btnAria", "lsCatOpen", "modal", "docOv")})[:360])
         check("#5553 att 971 실화면 — 검색 조건 설정 모달 타점 차트에도 지표선 칩 'BB(10,1) 하'·'VWMA20' 표시 · 모달 차트에 볼린저 하단 선이 그려짐 · 모달이 열려도 전략편집 쪽 조건식 데이터와 섞이지 않음(SE.finderMode)",
               m0["chipsHidden"] is False and [c["t"] for c in m0["chips"]] == ["BB(10,1) 하", "VWMA20"]
               and m0["colors"]["gold"] >= 20 and m0["linesShown"] == ["BB(10,1) 하단", "VWMA20"] and m0["finderMode"] is True,
               str({"chips": [c["t"] for c in m0["chips"]], "colors": m0["colors"], "shown": m0["linesShown"]})[:300])
-        # 모달에서 펼치기 → 260px (모달 규격)
-        pg.click("#ceCatFold"); time.sleep(0.5)
+        # 모달에서 수동 접기 → 0px (토글 버튼 그대로 동작)
+        pg.click("#ceCatFold"); time.sleep(0.55)
         m1 = pg.evaluate(SNAP)
-        check("#5566 att 975 실화면 — 모달에서 핸들 클릭 → 지표 목록 260px 펼침(모달 규격 · grid 260px+1fr) · 편집 열·차트 폭이 그만큼 줄고 캔버스 재조정(geomW≈boxW−2) · kisDashCeCatOpen=1 · 모달 밖으로 넘침 0",
-              "cat-collapsed" not in m1["gridCls"] and m1["cat"]["w"] == 260 and m1["btnTxt"] == "<"
-              and abs((m0["det"]["w"] - m1["det"]["w"]) - 260) <= 2 and abs(m1["geomW"] - (m1["box"]["w"] - 2)) <= 3
-              and m1["lsCatOpen"] == "1" and m1["docOv"] == 0
-              and m1["modal"]["l"] <= m1["cat"]["l"] and m1["cat"]["r"] <= m1["modal"]["r"]
-              and m1["btn"]["l"] >= m1["modal"]["l"] and m1["btn"]["r"] <= m1["modal"]["r"],
-              str({"catW": m1["cat"]["w"], "detW": [m0["det"]["w"], m1["det"]["w"]], "geomW": m1["geomW"], "boxW": m1["box"]["w"], "ls": m1["lsCatOpen"]})[:300])
+        check("#5566·#7004 실화면 — 모달에서 핸들 클릭 → 지표 목록 수동 접힘(0px · cat-collapsed · '>' · aria-expanded=false · kisDashCeCatOpen=0) · 편집 열·차트 폭이 그만큼 넓어지고 캔버스 재조정(geomW≈boxW−2) · 가로 넘침 0",
+              "cat-collapsed" in m1["gridCls"] and m1["cat"]["w"] == 0 and m1["btnTxt"] == ">" and m1["btnAria"] == "false"
+              and abs((m1["det"]["w"] - m0["det"]["w"]) - 260) <= 2 and abs(m1["geomW"] - (m1["box"]["w"] - 2)) <= 3
+              and m1["lsCatOpen"] == "0" and m1["docOv"] == 0,
+              str({"catW": m1["cat"]["w"], "detW": [m0["det"]["w"], m1["det"]["w"]], "geomW": m1["geomW"], "boxW": m1["box"]["w"], "ls": m1["lsCatOpen"], "btn": m1["btnTxt"]})[:300])
+        # 모달에서 다시 펼치기 → 260px (모달 규격)
+        pg.click("#ceCatFold"); time.sleep(0.55)
+        m1b = pg.evaluate(SNAP)
+        check("#5566 att 975 실화면 — 모달에서 핸들 다시 클릭 → 지표 목록 260px 펼침(모달 규격 · grid 260px+1fr) · 편집 열·차트 폭이 그만큼 줄고 캔버스 재조정(geomW≈boxW−2) · kisDashCeCatOpen=1 · 모달 밖으로 넘침 0",
+              "cat-collapsed" not in m1b["gridCls"] and m1b["cat"]["w"] == 260 and m1b["btnTxt"] == "<" and m1b["btnAria"] == "true"
+              and abs((m1["det"]["w"] - m1b["det"]["w"]) - 260) <= 2 and abs(m1b["geomW"] - (m1b["box"]["w"] - 2)) <= 3
+              and m1b["lsCatOpen"] == "1" and m1b["docOv"] == 0
+              and m1b["modal"]["l"] <= m1b["cat"]["l"] and m1b["cat"]["r"] <= m1b["modal"]["r"]
+              and m1b["btn"]["l"] >= m1b["modal"]["l"] and m1b["btn"]["r"] <= m1b["modal"]["r"],
+              str({"catW": m1b["cat"]["w"], "detW": [m1["det"]["w"], m1b["det"]["w"]], "geomW": m1b["geomW"], "boxW": m1b["box"]["w"], "ls": m1b["lsCatOpen"]})[:300])
         # 4 뷰포트 — 접힘·펼침 모두 모달 안 · 가로 넘침 0
         vp_ok, vp_det = True, {}
         for vw in (1280, 1440, 1680, 1920):
@@ -15778,6 +15798,138 @@ def t_daily_panel_4951_ui():
 
 
 # ---------------------------------------------------------------- #5259·#5264 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기 단일 원본 마운트 재사용 UI
+def t_sf_eok_7006_ui():
+    """#7006~#7007 조건식 안의 거래대금·평균거래대금 원 단위 금액 입력/표시를 억 단위로 — 저장·엔진 계산 값은 원 단위 그대로 호환."""
+    print("\n[15-1c] #7006~#7007 조건식 거래대금 억 단위 표시/입력 — 내부 원 단위 호환(× 100,000,000 왕복) · 미리보기 '100억 이상'")
+    src = open(DASH, encoding="utf-8").read()
+    re_src = open(os.path.join(HERE, "rule_engine.py"), encoding="utf-8").read()
+    check("#7006~#7007 정적 — 원 단위 금액 지표(거래대금·평균거래대금) 억 단위 변환(EZ_EOK_MUL 100000000 · ezEokKey/ezEokShow/ezEokWon · ezRightText 억 표기 · ceRenderEztpDetail 값/단위 · ceOnFieldInput 입력 환산) · 템플릿 라벨 ○억 · 내부 unit 원 유지",
+          'const EZ_EOK_MUL = 100000000;' in src and 'const EZ_EOK_KEYS = {trade_value: 1, avg_trade_value: 1};' in src
+          and 'function ezEokKey(' in src and 'function ezEokShow(' in src and 'function ezEokWon(' in src
+          and 'const eok = ezEokKey((e.left || {}).item);' in src
+          and 'const eokVal = right.kind === "value" && ezEokKey(left.item);' in src
+          and 'const unit = right.kind === "value" ? (eokVal ? "억" : (right.unit || itL.unit || "원")) : "%";' in src
+          and 'const dispV = eokVal ? ezEokShow(right.value) : right.value;' in src
+          and 'const dispV2 = eokVal ? ezEokShow(right.value2) : right.value2;' in src
+          and 'const v = el.value === "" ? "" : (ezEokKey(e.left.item) ? ezEokWon(el.value) : Number(el.value));' in src
+          and "거래대금이 ○억 이상" in re_src and "○봉 평균거래대금이 ○억 이상" in re_src,
+          "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#7006)", False, f"{type(e).__name__}: {e}")
+        return
+    CID = ""
+    errors = []
+    pw = browser = pg = None
+    try:
+        _rowA = {"id": "A", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
+            "left": {"item": "trade_value", "tf": "1d", "offset": 0, "params": {}},
+            "op": "gte", "right": {"kind": "value", "value": 10000000000, "unit": "원"}}}}
+        _rowB = {"id": "B", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
+            "left": {"item": "avg_trade_value", "tf": "1d", "offset": 0, "params": {"period": 20}},
+            "op": "gte", "right": {"kind": "value", "value": 5000000000, "unit": "원"}}}}
+        _rowC = {"id": "C", "on": True, "join": "AND", "key": "eztp", "tf": "1d", "params": {"eztp": {
+            "left": {"item": "close", "tf": "1d", "offset": 0, "params": {}},
+            "op": "gte", "right": {"kind": "value", "value": 50000, "unit": "원"}}}}
+        _st, _j, _ = jreq("/api/stock_finder/conditions", {"action": "save", "id": "", "name": "7006억검증", "rows": [_rowA, _rowB, _rowC], "expr": ""})
+        CID = ((_j.get("condition") or {}).get("id")) or ""
+        check("#7006 준비 — 기존 저장값(거래대금 10000000000원 · 평균거래대금 5000000000원 · 종가 50000원) 조건식 저장", _st == 200 and bool(CID), str(_j)[:160])
+        pw = sync_playwright().start()
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        time.sleep(2.4)
+        pg.evaluate("sfOpen()"); time.sleep(1.4)
+        pg.evaluate("(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }", CID)
+        time.sleep(1.1)
+        try:
+            pg.wait_for_function("document.getElementById('ceSentence') && document.querySelectorAll('#ceSentence .ce-ptxt').length >= 3", timeout=12000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        SNAP = """(() => {
+          const rows = [...document.querySelectorAll('#ceDetail .ce-setrow.eztp')];
+          const one = r => { const v = r.querySelector('[data-ezf="val"]'); const rhs = v ? v.parentElement : null;
+            const w = rhs ? rhs.querySelector('.ce-w') : null;
+            return {val: v ? v.value : null, unit: w ? w.textContent.trim() : null}; };
+          const p = SE.finderEdit ? SE.finderEdit.rule_conditions.buy.rows : [];
+          return {vals: rows.map(one),
+                  sent: [...document.querySelectorAll('#ceSentence .ce-ptxt')].map(x => x.textContent.trim()),
+                  internal: p.map(r => { const e = (r.params || {}).eztp || {}; const rt = e.right || {}; return [rt.value, rt.value2 === undefined ? null : rt.value2, rt.unit]; }),
+                  tplLabels: [...document.querySelectorAll('#ceCatalog [data-eztptpl]')].map(b => (b.textContent || '').trim())};
+        })()"""
+        s0 = pg.evaluate(SNAP)
+        check("#7006~#7007 실화면 — 저장된 10000000000원 → 입력칸 100 · 단위 '억' · 5000000000원 → 50억 · 종가 50000원은 그대로 '50000'·'원' · 미리보기 '거래대금 … 100억 이상'·'평균거래대금 … 50억 이상'(원 표기 없음) · 내부 값은 원 단위 그대로",
+              len(s0["vals"]) == 3
+              and s0["vals"][0]["val"] == "100" and s0["vals"][0]["unit"] == "억"
+              and s0["vals"][1]["val"] == "50" and s0["vals"][1]["unit"] == "억"
+              and s0["vals"][2]["val"] == "50000" and s0["vals"][2]["unit"] == "원"
+              and any("100억 이상" in x for x in s0["sent"]) and any("50억 이상" in x for x in s0["sent"])
+              and not any("10,000,000,000" in x or "5,000,000,000" in x for x in s0["sent"])
+              and s0["internal"][0][0] == 10000000000 and s0["internal"][0][2] == "원"
+              and s0["internal"][1][0] == 5000000000 and s0["internal"][2][0] == 50000,
+              str({"vals": s0["vals"], "sent": s0["sent"], "internal": s0["internal"]})[:420])
+        check("#7006~#7007 실화면 — 지표 목록 거래대금 템플릿 라벨이 '거래대금이 ○억 이상'·'○봉 평균거래대금이 ○억 이상'(○원 라벨 없음)",
+              any("거래대금이 ○억 이상" in x for x in s0["tplLabels"]) and any("○봉 평균거래대금이 ○억 이상" in x for x in s0["tplLabels"])
+              and not any("거래대금이 ○원" in x or "평균거래대금이 ○원" in x for x in s0["tplLabels"]),
+              str([x for x in s0["tplLabels"] if "거래대금" in x])[:240])
+        # 1) 값 수정 없이 저장 → 기존 저장값 10000000000 원 그대로 왕복
+        pg.click("#sfEditSave"); time.sleep(1.0)
+        _st1, _j1, _ = jreq("/api/stock_finder")
+        c1 = next((c for c in (_j1.get("conditions") or []) if c.get("id") == CID), None)
+        v1 = (((c1 or {}).get("rows") or [{}])[0].get("params") or {}).get("eztp") or {}
+        check("#7006~#7007 실화면 — 값 수정 없이 저장 → 저장값 10000000000원 그대로 유지(원 단위 호환 · 화면엔 100억)",
+              v1.get("right", {}).get("value") == 10000000000 and v1.get("right", {}).get("unit") == "원",
+              str(v1.get("right"))[:200])
+        # 2) 다시 열어 250 입력 → 내부 25000000000원 · 미리보기 '250억 이상' → 저장 → API 25000000000원
+        pg.evaluate("(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }", CID)
+        time.sleep(1.0)
+        pg.evaluate("""(() => { const el = document.getElementById('ezVal_0'); el.value = '250'; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); })()""")
+        time.sleep(0.5)
+        s1 = pg.evaluate(SNAP)
+        check("#7006~#7007 실화면 — 입력칸에 250(억) 입력 → 내부 저장값 25000000000원 환산(× 100,000,000) · 미리보기 '250억 이상'",
+              s1["internal"][0][0] == 25000000000 and any("250억 이상" in x for x in s1["sent"]),
+              str({"internal0": s1["internal"][0], "sent": s1["sent"]})[:300])
+        pg.click("#sfEditSave"); time.sleep(1.0)
+        _st2, _j2, _ = jreq("/api/stock_finder")
+        c2 = next((c for c in (_j2.get("conditions") or []) if c.get("id") == CID), None)
+        r2 = (((c2 or {}).get("rows") or [{}])[0].get("params") or {}).get("eztp", {}).get("right", {})
+        check("#7006~#7007 실화면 — 저장 후 서버 값 25000000000원 · unit 원 유지(검색·백테스트 엔진 원 단위 호환)",
+              r2.get("value") == 25000000000 and r2.get("unit") == "원", str(r2)[:200])
+        # 3) 다시 열면 250억으로 표시
+        pg.evaluate("(cid) => { SF.selId = cid; sfPaintConditions(); sfOpenEditor('edit'); }", CID)
+        time.sleep(1.0)
+        s2 = pg.evaluate(SNAP)
+        check("#7006~#7007 실화면 — 25000000000원 저장값을 다시 열면 입력칸 '250'·단위 '억'·미리보기 '250억 이상'",
+              s2["vals"][0]["val"] == "250" and s2["vals"][0]["unit"] == "억" and any("250억 이상" in x for x in s2["sent"]),
+              str({"val0": s2["vals"][0], "sent": s2["sent"]})[:240])
+        check("#7006·#7007 UI 오류 없음 — 페이지 예외 0건", not errors, str(errors[:3])[:200])
+        try: pg.close()
+        except Exception: pass
+        try: browser.close()
+        except Exception: pass
+        try: pw.stop()
+        except Exception: pass
+    except Exception as e:  # noqa: BLE001
+        import traceback; traceback.print_exc()
+        check("#7006 UI 테스트 실행", False, f"{type(e).__name__}: {e}")
+        try:
+            if pg: pg.close()
+        except Exception: pass
+        try:
+            if browser: browser.close()
+        except Exception: pass
+        try:
+            if pw: pw.stop()
+        except Exception: pass
+    finally:
+        try:
+            if CID: jreq("/api/stock_finder/conditions", {"action": "delete", "id": CID})
+        except Exception: pass
+
+
 def t_stock_finder_editor_5259_ui():
     print("\n[15-2] #5259·#5264 종목 찾기 검색 조건 설정 — 전략편집 조건식 편집기 단일 원본 마운트(복사본 없음) · 1분봉~일봉 드롭다운 · 좌측 잘림 없음(1280/1440/1680/1920) · 타점차트 표시 · 저장/취소/신규 생성")
     try:
@@ -15812,9 +15964,51 @@ def t_stock_finder_editor_5259_ui():
         time.sleep(1.2)
         pg.evaluate("SF.selId = (SF.data.conditions.find(c => c.name === '장대양봉') || {}).id || ''; sfPaintConditions(); sfOpenEditor('edit')")
         time.sleep(0.9)
-        # #5553·#5566 att 975 — 지표 목록 열은 기본 접힘(슬라이딩)이라, 아래 좌측 잘림 검사는 핸들을 눌러 펀친 3열 기준으로 잰다
-        pg.click("#ceCatFold")
-        time.sleep(0.5)
+        # #6996~#7004 — 검색 조건 설정 모달을 열면 왼쪽 지표 목록이 기본 펼침(저장값 없음 기준 · 모달 규격 260px) · 수동 토글(접기→펼치기) 동작 확인
+        CATSNAP = """(() => {
+          const q = s => document.querySelector(s);
+          const grid = q('.se-tabbody[data-setabbody="cond"] .ce-3col'), cat = q('#ceCatCol'), btn = q('#ceCatFold');
+          return {cls: grid.className, catW: Math.round(cat.getBoundingClientRect().width),
+                  btnTxt: btn.textContent, btnAria: btn.getAttribute("aria-expanded"),
+                  ls: localStorage.getItem("kisDashCeCatOpen"), inModal: !!grid.closest('#sfEditMask')};
+        })()"""
+        md0 = pg.evaluate(CATSNAP)
+        pg.click("#ceCatFold"); time.sleep(0.55)
+        md1 = pg.evaluate(CATSNAP)
+        pg.click("#ceCatFold"); time.sleep(0.55)
+        md2 = pg.evaluate(CATSNAP)
+        check("#6996~#7004 실화면 — 검색 조건 설정 모달 첫 열기(저장값 없음) 왼쪽 지표 목록 기본 펼침(모달 안 260px · '<' · aria-expanded=true · cat-collapsed 없음 · 저장값 덮어쓰지 않음 ls=null) · 수동 클릭 → 접힘(0px · '>' · aria-expanded=false · ls=0) · 다시 클릭 → 260px 펼침 복귀(ls=1)",
+              md0["inModal"] and "cat-collapsed" not in md0["cls"] and md0["catW"] == 260
+              and md0["btnTxt"] == "<" and md0["btnAria"] == "true" and md0["ls"] is None
+              and "cat-collapsed" in md1["cls"] and md1["catW"] == 0
+              and md1["btnTxt"] == ">" and md1["btnAria"] == "false" and md1["ls"] == "0"
+              and "cat-collapsed" not in md2["cls"] and md2["catW"] == 260
+              and md2["btnTxt"] == "<" and md2["ls"] == "1",
+              str({"open": md0, "closed": md1, "reopened": md2})[:380])
+
+        # #7011·#7015·#7016 모달 배치 — 수식 박스 좌측 상단 이동 · 조건식/미리보기 상단 평행 · 괄호로 묶기 머리줄 이동
+        lay = pg.evaluate("""(() => {
+          const q = s => document.querySelector(s);
+          const R = el => { if (!el) return null; const b = el.getBoundingClientRect(); return {l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+          const ez3 = q('#ceEz3'), form = q('#ceEz3 > .ce-formula'), h = form ? form.querySelector('.ce-formula-h') : null;
+          const wrap = q('#ceWrapParen'), tog = q('#ceExprToggle'), cnt = q('#ceRowCnt'), setcol = q('.ce-ez3-set'), prev = q('#sfPrevBox'), chips = q('#ceChips');
+          return {formDirect: !!(form && ez3 && form.parentNode === ez3), formFirst: !!(form && ez3 && ez3.firstElementChild === form),
+                  form: R(form), setcol: R(setcol), cnt: R(cnt), prev: R(prev), chips: R(chips), wrap: R(wrap), tog: R(tog),
+                  wrapInH: !!(wrap && h && wrap.parentNode === h), wrapNextTog: !!(wrap && tog && wrap.nextElementSibling === tog),
+                  chipsInForm: !!(form && chips && form.contains(chips)),
+                  prevInFoot: !!(prev && prev.parentNode && prev.parentNode.id === 'ceEzFoot'),
+                  docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+        })()""")
+        check("#7011·#7015·#7016 실화면 — 모달에서 '수식 A AND B' 박스가 좌측 상단(조건식 위) 전폭 첫 줄로 이동(#ceEz3 > .ce-formula 첫 자식 · form.l≤setcol.l+2 · form.b≤조건식 머리 top) · '선택한 조건 괄호로 묶기'가 수식 머리줄의 직접 입력 옆 같은 줄(wrap ∈ .ce-formula-h · wrap 바로 뒤 직접 입력 · wrap.t≈tog.t · chips 아래 아님) · '조건식 N줄' 머리와 미리보기(#sfPrevBox) 상단 높이 평행(|cnt.t−prev.t| ≤ 8 · 미리보기는 오른쪽 열) · 가로 넘침 0",
+              lay["formDirect"] and lay["formFirst"] and lay["chipsInForm"]
+              and lay["form"]["l"] <= lay["setcol"]["l"] + 2 and lay["form"]["b"] <= lay["cnt"]["t"] + 2
+              and lay["form"]["w"] >= lay["setcol"]["w"] + 200
+              and lay["wrapInH"] and lay["wrapNextTog"]
+              and abs(lay["wrap"]["t"] - lay["tog"]["t"]) <= 1 and lay["wrap"]["r"] <= lay["tog"]["l"] + 1
+              and lay["wrap"]["t"] < lay["chips"]["t"]
+              and lay["prevInFoot"] and lay["prev"]["l"] >= lay["setcol"]["r"] - 2
+              and abs(lay["prev"]["t"] - lay["cnt"]["t"]) <= 8 and lay["docOv"] == 0,
+              str(lay)[:420])
 
         # 1) 단일 원본 — 전략편집 조건식 편집기 몸통(.se-tabbody[data-setabbody="cond"])이 모달 안으로 옮겨 붙어 재사용됨
         reuse = pg.evaluate("""(() => {
@@ -15902,6 +16096,13 @@ def t_stock_finder_editor_5259_ui():
               and not after_cancel["inModal"] and not after_cancel["prev"]
               and "장대양봉" in names_c and "장대양봉X" not in names_c,
               f"{tf_moved}/{tf_back}/{after_cancel}/{names_c}")
+        rest = pg.evaluate("""(() => {
+          const q = s => document.querySelector(s);
+          return {formHome: !!q('#ceEzFoot > .ce-formula'), formTop: !!q('#ceEz3 > .ce-formula.sf-formula-top'),
+                  wrapHome: !!q('.ce-formula-foot #ceWrapParen'), wrapInH: !!q('.ce-formula-h #ceWrapParen')};
+        })()""")
+        check("#7011·#7015·#7016 실화면 — 모달을 닫으면 수식 박스가 원래 자리(#ceEzFoot > .ce-formula)로, '선택한 조건 괄호로 묶기' 버튼도 .ce-formula-foot 로 복원(전략편집 화면 배치 그대로)",
+              rest["formHome"] and not rest["formTop"] and rest["wrapHome"] and not rest["wrapInH"], str(rest)[:200])
 
         # 4) 다시 열어 저장 — 기존 장대양봉 값 손실 없이 저장
         pg.evaluate("SF.selId = (SF.data.conditions.find(c => c.name === '장대양봉') || {}).id || ''; sfPaintConditions(); sfOpenEditor('edit')")
@@ -16370,6 +16571,7 @@ def main():
             return 2
         t_version_files()
         t_stock_finder_editor_5259_ui()
+        t_sf_eok_7006_ui()
         t_oneclick_3824()
         t_autoupdate(dash.pid)
         t_preserve_backup()
