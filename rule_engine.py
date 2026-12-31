@@ -1393,10 +1393,10 @@ EZTP_TEMPLATES = [
     # --- 거래
     _ez_tpl("volume_gte", "거래", "거래량 · 거래대금", "거래량이 ○주 이상", [_ez_row(_ez_l("volume"), "gte", _ez_v(None, "주"))]),
     _ez_tpl("volume_prev_pct", "거래", "거래량 · 거래대금", "거래량이 직전 봉 ○% 이상", [_ez_row(_ez_l("volume"), "gte", {"kind": "item", "item": "volume", "offset": 1, "pct": 100})]),
-    _ez_tpl("trade_value_gte", "거래", "거래량 · 거래대금", "거래대금이 ○원 이상", [_ez_row(_ez_l("trade_value"), "gte", _ez_v(None, "원"))]),
+    _ez_tpl("trade_value_gte", "거래", "거래량 · 거래대금", "거래대금이 ○억 이상", [_ez_row(_ez_l("trade_value"), "gte", _ez_v(None, "원"))]),
     _ez_tpl("volume_avg_pct", "거래", "평균거래량 · 평균거래대금", "거래량이 ○봉 평균거래량 +○% 이상", [_ez_row(_ez_l("volume"), "gte", {"kind": "item", "item": "avg_volume", "pct": 100})]),
     _ez_tpl("trade_value_avg_pct", "거래", "평균거래량 · 평균거래대금", "거래대금이 ○봉 평균거래대금 +○% 이상", [_ez_row(_ez_l("trade_value"), "gte", {"kind": "item", "item": "avg_trade_value", "pct": 100})]),
-    _ez_tpl("avg_trade_value_gte", "거래", "평균거래량 · 평균거래대금", "○봉 평균거래대금이 ○원 이상", [_ez_row(_ez_l("avg_trade_value"), "gte", _ez_v(None, "원"))]),
+    _ez_tpl("avg_trade_value_gte", "거래", "평균거래량 · 평균거래대금", "○봉 평균거래대금이 ○억 이상", [_ez_row(_ez_l("avg_trade_value"), "gte", _ez_v(None, "원"))]),
     # --- 등락
     _ez_tpl("change_gte", "등락", "전봉 대비 등락률", "전봉 대비 ○% 이상 올랐다", [_ez_row(_ez_l("change_pct"), "gte", _ez_v(None, "%"))]),
     _ez_tpl("change_between", "등락", "전봉 대비 등락률", "전봉 대비 등락률이 ○~○% 사이", [_ez_row(_ez_l("change_pct"), "between", _ez_v(None, "%", None))]),

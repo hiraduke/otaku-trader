@@ -14790,6 +14790,20 @@ table.sf-res tbody tr.sf-added td.sf-tvcell .sf-tv{color:#7fb59b;font-weight:500
 /* #5264 대표님 — 타점차트까지 전략편집과 똑같이 보이게: .ce-ez3 2행(편집·수식 / 타점차트) 규격 유지, 차트 잘림 방지 */
 #sfEditMask .ce-chart{min-width:0;min-height:260px}
 #sfEditMask .ce-ez3 > .ce-chart{min-height:260px}
+/* #7011·#7015·#7016 모달 배치 — 수식 박스는 좌측 상단 전폭 한 줄, 그 아래 조건식(좌)·미리보기(우)가 같은 상단 높이에서 나란히 (넓은 화면 >1400px) */
+#sfEditMask .ce-ez3 > .ce-formula.sf-formula-top{grid-column:1 / -1;display:flex;flex-direction:column;gap:4px;min-width:0;padding:5px 10px;background:#10151b;border-top:0;border-bottom:1px solid var(--line)}
+#sfEditMask .ce-ez3 > .ce-formula.sf-formula-top .ce-formula-h{flex-wrap:nowrap;gap:6px}
+#sfEditMask .ce-ez3 > .ce-formula.sf-formula-top .ce-expr-show{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sfEditMask .ce-ez3 > .ce-formula.sf-formula-top .ce-chips{margin:0}
+#sfEditMask .ce-ez3 > .ce-formula.sf-formula-top .ce-formula-foot{display:none}
+#sfEditMask #sfPrevBox{margin-top:0}
+@media (min-width:1401px){
+  #sfEditMask .ce-ez3{grid-template-rows:auto minmax(0,1fr) minmax(300px,48%)}
+  #sfEditMask .ce-ez3 > .ce-formula.sf-formula-top{grid-row:1}
+  #sfEditMask .ce-ez3 > .ce-ez3-set{grid-row:2}
+  #sfEditMask .ce-ez3 > .ce-ez3-formula{grid-row:2}
+  #sfEditMask .ce-ez3 > .ce-chart{grid-row:3}
+}
 #sfEditMask .ce-chart-bar{flex-wrap:wrap;min-width:0}
 #sfEditMask .ce-ezhead{padding-left:8px}
 #sfEditMask .ce-ezhead .ce-name-in{min-width:120px;flex:1 1 auto}
@@ -15043,7 +15057,7 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 /* #1748 ③: 지표 목록 칸 폭 확대(236→280px) — 검색 안내·항목 설명 잘림 방지 */
 /* #2529: 좌측 조건 목록 1~2줄 간결화로 폭을 300→250px 로 줄여 오른쪽 편집 카드·미리보기 폭을 넓힌다(지표 목록 270px 유지) */
 .ce-3col{display:grid;grid-template-columns:250px 270px minmax(0,1fr);min-height:0;flex:1 1 auto;overflow:hidden;position:relative;transition:grid-template-columns .22s ease}
-/* #5553·#5566 att 975 좌측 지표 목록 슬라이딩 토글 — 열 폭 270px↔0px transition · 기본 접힘(localStorage kisDashCeCatOpen) · 경계의 18×46 핸들(관심종목·일봉 패널과 같은 룩) */
+/* #5553·#5566 att 975 좌측 지표 목록 슬라이딩 토글 — 열 폭 270px↔0px transition · 기본 접힘(localStorage kisDashCeCatOpen) · 경계의 18×46 핸들(관심종목·일봉 패널과 같은 룩) · #6996~#7004 검색 조건 설정 모달은 열 때 기본 펼침 */
 .ce-3col.cat-collapsed{grid-template-columns:250px 0px minmax(0,1fr)}
 .ce-3col.cat-collapsed .ce-cat-col{border-right-width:0}
 .ce-3col.no-anim,.ce-3col.no-anim .ce-cat-handle{transition:none!important}
@@ -29636,6 +29650,22 @@ function ezNumFmt(v, unit){
   if (!unit) return t;
   return unit === "%" ? `${t}%` : `${t}${unit}`;
 }
+/* #7006~#7007 거래대금·평균거래대금 같은 원 단위 금액 지표는 화면에서 '억' 단위로 보여 주고 입력받는다 — 저장·계산 값은 원 단위 그대로(× 100,000,000 왕복) */
+const EZ_EOK_MUL = 100000000;
+const EZ_EOK_KEYS = {trade_value: 1, avg_trade_value: 1};
+function ezEokKey(k){ return !!EZ_EOK_KEYS[String(k || "")]; }
+function ezEokShow(v){                                  /* 원 → 억 표시값(정수면 그대로, 소수 최대 6자리) */
+  if (v === "" || v == null) return "";
+  const x = Number(v) / EZ_EOK_MUL;
+  if (!isFinite(x)) return "";
+  return Math.round(x * 1e6) / 1e6;
+}
+function ezEokWon(v){                                   /* 억 입력값 → 원(정수 원으로 반올림) */
+  if (v === "" || v == null) return "";
+  const x = Number(v);
+  if (!isFinite(x)) return "";
+  return Math.round(x * EZ_EOK_MUL);
+}
 function ezRightText(e){
   const r = e.right || {}; const op = e.op;
   const bl = v => v === "" || v == null;
@@ -29648,19 +29678,21 @@ function ezRightText(e){
     if (bl(r.pct)) return rt;
     return `${rt}의 ${Number(r.pct) > 0 ? "+" : ""}${Number(r.pct)}%`;
   }
-  const u = r.unit || ezItem((e.left || {}).item).unit || "원";
+  const eok = ezEokKey((e.left || {}).item);
+  const u = eok ? "억" : (r.unit || ezItem((e.left || {}).item).unit || "원");
+  const fmt = v => ezNumFmt(eok ? ezEokShow(v) : v, u);
   if (op === "between"){
-    const at = bl(r.value) ? "값 없음" : ezNumFmt(Number(r.value), "");
-    const bt = bl(r.value2) ? "값 없음" : ezNumFmt(Number(r.value2), u);
+    const at = bl(r.value) ? "값 없음" : ezNumFmt(eok ? ezEokShow(r.value) : Number(r.value), "");
+    const bt = bl(r.value2) ? "값 없음" : fmt(r.value2);
     return `${at} ~ ${bt}`;
   }
-  return bl(r.value) ? "(값 없음)" : ezNumFmt(r.value, u);
+  return bl(r.value) ? "(값 없음)" : fmt(r.value);
 }
 function ceEztpSentence(row){
   const e = ezNorm(row);
   const lt = ezSideText(e.left), rt = ezRightText(e);
   const jo = ceEztpJosa(ezItem(e.left.item).label);
-  return e.op === "between" ? `${lt}${jo} ${rt} 사이` : `${lt}${jo} ${rt}${ezOpWord(e.op, (e.right || {}).kind)}`;
+  return e.op === "between" ? `${lt}${jo} ${rt} 사이` : `${lt}${jo} ${rt} ${ezOpWord(e.op, (e.right || {}).kind)}`;
 }
 function ceMarketLabel(row){
   const md = ({above_ma20: "20일선 위", up_today: "당일 상승", ma5_above_ma20: "5일선 > 20일선"}[(row.params || {}).mode] || "추세");
@@ -29768,7 +29800,10 @@ function ceRenderEztpDetail(row, side, i){
   const opOpts = ezOps().map(o => `<option value="${esc(o[0])}"${o[0] === e.op ? " selected" : ""}>${esc(ezOpSym(o[0]))}</option>`).join("");
   const rightSel = right.kind === "item" ? right.item : "__num__";
   const rightOpts = ceEztpItemOpts(rightSel) + `<option value="__num__"${rightSel === "__num__" ? " selected" : ""}>숫자</option>`;
-  const unit = right.kind === "value" ? (right.unit || itL.unit || "원") : "%";
+  const eokVal = right.kind === "value" && ezEokKey(left.item);   /* #7006~#7007 거래대금·평균거래대금은 화면에 억 단위 표시/입력 */
+  const unit = right.kind === "value" ? (eokVal ? "억" : (right.unit || itL.unit || "원")) : "%";
+  const dispV = eokVal ? ezEokShow(right.value) : right.value;
+  const dispV2 = eokVal ? ezEokShow(right.value2) : right.value2;
   const ph = `<span class="ce-2ph" aria-hidden="true"></span>`;
   let rhs = "";
   if (right.kind === "item"){
@@ -29778,9 +29813,9 @@ function ceRenderEztpDetail(row, side, i){
       rhs = `<input type="number" data-ezf="pct" data-ezi="${i}" id="ezPct_${i}" title="보정 %" step="0.5" placeholder="0" value="${esc(right.pct)}"><span class="ce-w">%</span>`;
     }
   } else if (e.op === "between"){
-    rhs = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(right.value)}"><span class="ce-w">~</span><input type="number" data-ezf="val2" data-ezi="${i}" id="ezVal2_${i}" title="값" step="any" placeholder="값" value="${esc(right.value2)}"><span class="ce-w">${esc(unit)}</span>`;
+    rhs = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(dispV)}"><span class="ce-w">~</span><input type="number" data-ezf="val2" data-ezi="${i}" id="ezVal2_${i}" title="값" step="any" placeholder="값" value="${esc(dispV2)}"><span class="ce-w">${esc(unit)}</span>`;
   } else {
-    rhs = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(right.value)}"><span class="ce-w">${esc(unit)}</span>`;
+    rhs = `<input type="number" data-ezf="val" data-ezi="${i}" id="ezVal_${i}" title="값" step="any" placeholder="값" value="${esc(dispV)}"><span class="ce-w">${esc(unit)}</span>`;
   }
   const lParams = ceEztpParamsHtml(left, "left", i);
   const tfL = acctL ? ph : ceEztpTfSel("left", left.tf, i);
@@ -30385,7 +30420,8 @@ function ceOnFieldInput(ev){
       ceSyncEzInputs(idx, f, el.value);
       ceSoftPaint();
     } else if (f === "val" || f === "val2"){
-      const v = el.value === "" ? "" : Number(el.value);
+      /* #7006~#7007 거래대금·평균거래대금은 화면에서 억 단위로 입력받아 저장값은 원 단위로 환산 */
+      const v = el.value === "" ? "" : (ezEokKey(e.left.item) ? ezEokWon(el.value) : Number(el.value));
       if (f === "val") e.right.value = v; else e.right.value2 = v;
       ceSyncEzInputs(idx, f, el.value);
       ceSoftPaint();
@@ -31730,8 +31766,9 @@ function ceToggleCondListFold(){
   col.style.flex = folded ? "0 0 34px" : "";
   if (folded) col.style.width = "34px"; else col.style.width = "";
 }
-/* #5553·#5566 att 975 좌측 지표 목록 슬라이딩 토글 — 평소 접힘(기본값) · 경계 18×46 핸들(관심종목·일봉 패널과 같은 룩) · localStorage kisDashCeCatOpen 에 펼침 상태 저장 */
-const CE_CAT = {key: "kisDashCeCatOpen", open: false, timer: null};
+/* #5553·#5566 att 975 좌측 지표 목록 슬라이딩 토글 — 평소 접힘(기본값) · 경계 18×46 핸들(관심종목·일봉 패널과 같은 룩) · localStorage kisDashCeCatOpen 에 펼침 상태 저장
+   #6996~#7004 검색 조건 설정 모달(#sfEditMask)은 열 때 지표 목록 기본 펼침 — 저장값은 그대로 두고 모달을 닫을 때 원래 상태로 되돌린다 */
+const CE_CAT = {key: "kisDashCeCatOpen", open: false, timer: null, modalAuto: false};
 function ceCatLoadState(){
   try { CE_CAT.open = localStorage.getItem(CE_CAT.key) === "1"; } catch(e){ CE_CAT.open = false; }
   return CE_CAT.open;
@@ -31780,7 +31817,20 @@ function ceCatSetOpen(open, opts){
   if (opts.save !== false){ try { localStorage.setItem(CE_CAT.key, CE_CAT.open ? "1" : "0"); } catch(e){} }
   ceCatApply(opts.animate !== false);
 }
-function ceCatToggle(){ ceCatSetOpen(!CE_CAT.open, {}); }
+function ceCatToggle(){ CE_CAT.modalAuto = false; ceCatSetOpen(!CE_CAT.open, {}); }
+function ceCatModalOpenDefault(){
+  /* #6996~#7004 모달을 열면 지표 목록 기본 펼침 — 이미 펼쳐져 있으면 그대로, 아니면 저장하지 않고 펼쳐 두었다가 닫을 때 되돌린다 */
+  CE_CAT.modalAuto = false;
+  if (CE_CAT.open) return;
+  ceCatSetOpen(true, {save: false, animate: false});
+  CE_CAT.modalAuto = true;
+}
+function ceCatModalRestore(){
+  if (!CE_CAT.modalAuto) return;
+  CE_CAT.modalAuto = false;
+  let v = null; try { v = localStorage.getItem(CE_CAT.key); } catch(e){}
+  ceCatSetOpen(v === "1", {save: false, animate: false});
+}
 function ceBindCatSlide(){
   const grid = ceCatGrid(); if (!grid || grid._ceCatBound) return;
   grid._ceCatBound = true;
@@ -32655,6 +32705,32 @@ function sfRowBlank(row){
 /* #5259 검색 조건 설정 편집 창 — 중복 sf* 편집기를 걷어내고 전략편집 조건식 편집기(.se-tabbody[data-setabbody="cond"] · ce-*)를
    종목 찾기 모드(SE.finderMode)로 그대로 재사용한다. 편집기 몸통은 열 때 #sfEditBody 로 옮겨 붙이고 닫을 때 제자리로 돌린다. */
 let SF_CE_HOME = null;
+let SF_FORMULA_HOME = null;
+/* #7011·#7015·#7016 검색 조건 설정 모달 배치 — 수식 박스(#ceEzFoot .ce-formula)를 좌측 상단(조건식 위) 전폭으로 옮기고
+   '선택한 조건 괄호로 묶기' 버튼을 수식 머리줄로 옮긴다. 모달을 닫으면 원래 자리(#ceEzFoot)로 되돌린다. */
+function sfLayoutFormulaTop(){
+  const ez3 = $("ceEz3"), form = document.querySelector("#ceEzFoot .ce-formula");
+  if (!ez3 || !form || SF_FORMULA_HOME) return;
+  const h = form.querySelector(".ce-formula-h"), wrap = $("ceWrapParen"), toggle = $("ceExprToggle");
+  SF_FORMULA_HOME = {parent: form.parentNode, next: form.nextSibling,
+                     wrapParent: wrap ? wrap.parentNode : null, wrapNext: wrap ? wrap.nextSibling : null};
+  ez3.insertBefore(form, ez3.firstChild);
+  form.classList.add("sf-formula-top");
+  if (h && wrap && toggle && toggle.parentNode === h) h.insertBefore(wrap, toggle);
+}
+function sfRestoreFormulaHome(){
+  if (!SF_FORMULA_HOME) return;
+  const hm = SF_FORMULA_HOME; SF_FORMULA_HOME = null;
+  const form = document.querySelector("#ceEz3 > .ce-formula.sf-formula-top");
+  if (form){
+    form.classList.remove("sf-formula-top");
+    try { if (hm.next && hm.next.parentNode === hm.parent) hm.parent.insertBefore(form, hm.next); else hm.parent.appendChild(form); } catch(e){}
+  }
+  const wrap = $("ceWrapParen");
+  if (wrap && hm.wrapParent){
+    try { if (hm.wrapNext && hm.wrapNext.parentNode === hm.wrapParent) hm.wrapParent.insertBefore(wrap, hm.wrapNext); else hm.wrapParent.appendChild(wrap); } catch(e){}
+  }
+}
 function sfEditMsg2(msg){ const m = $("sfEditMsg"); if (m) m.textContent = msg; }
 function sfEditErr(msg){ const b = $("sfEditErr"); if (!b) return; if (!msg){ b.hidden = true; b.textContent = ""; return; } b.hidden = false; b.textContent = msg; }
 function sfMountCeEditor(){
@@ -32710,6 +32786,8 @@ function sfOpenEditor(mode){
   sfEditMsg2(data.id ? "수정 — 바꾼 뒤 [저장]을 눌러 주세요 (저장 전)" : "새 검색 조건 — 조건명과 조건을 만든 뒤 [저장]을 눌러 주세요 (저장 전)");
   SF.editOpen = true;
   const m = $("sfEditMask"); if (m){ m.classList.add("on"); m.setAttribute("aria-hidden", "false"); }
+  try { ceCatModalOpenDefault(); } catch(e){}   /* #6996~#7004 모달을 열면 왼쪽 지표 목록 기본 펼침 */
+  try { sfLayoutFormulaTop(); } catch(e){}      /* #7011·#7015·#7016 수식 박스 좌측 상단 이동 · 괄호로 묶기 머리줄로 */
   sfEnsurePreviewBox();
   ceRenderAll();
   setTimeout(() => { try { const nm = $("ceCondName"); if (nm) nm.focus(); } catch(e){} }, 50);
@@ -32723,7 +32801,9 @@ function sfCloseEditor(){
   const nmIn = $("ceCondName"); if (nmIn){ nmIn.maxLength = 120; nmIn.value = ""; }
   const ceErr = $("ceError"); if (ceErr){ ceErr.hidden = true; ceErr.textContent = ""; }
   sfEditErr("");
+  try { sfRestoreFormulaHome(); } catch(e){}   /* #7011·#7015·#7016 모달에서 옮긴 수식 박스·괄호로 묶기 버튼 원래 자리로 복원 */
   sfUnmountCeEditor();
+  try { ceCatModalRestore(); } catch(e){}   /* #6996~#7004 모달 기본 펼침만 적용했으면 원래 상태로 복원 */
   if (wasOpen && SE.open && typeof page !== "undefined" && page === "strategy"){ try { ceRenderAll(); } catch(e){} }
 }
 async function sfSaveEditor(){
