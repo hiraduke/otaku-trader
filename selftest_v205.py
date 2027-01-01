@@ -2507,6 +2507,11 @@ def t_stock_finder_search():
           and 'm.style.setProperty("--sf-left", left + "px");' in src
           and 'async function sfOpen(){\n  const m = $("stockFinderMask"); if (!m) return;\n  sfPlacePanel();' in src
           and 'window.addEventListener("resize", sfPlacePanel);' in src, "")
+    check("#9396 검색 패널·경계 핸들 타 화면 겹침 — showPage 가 메인 외 화면(설정·전략) 전환 시 검색 패널·편집기를 닫고 sfPlacePanel 을 다시 호출해 경계 핸들을 숨김(설정→접속관리에서 경계 핸들이 남아 검색 패널이 좌측에 열리던 버그)",
+          'try { if (typeof sfPlacePanel === "function") sfPlacePanel(); } catch(e){}' in src
+          and 'if (p !== "main"){\n    try { if (typeof SF !== "undefined" && SF){ if (SF.editOpen && typeof sfCloseEditor === "function") sfCloseEditor(); if (SF.open && typeof sfClose === "function") sfClose(); } } catch(e){}\n  }' in src
+          and src.index('document.querySelectorAll(".page").forEach(el=>{ el.hidden = (el.id !== "page-"+p); });') < src.index('try { if (typeof sfPlacePanel === "function") sfPlacePanel(); } catch(e){}')
+          and src.index('try { if (typeof sfPlacePanel === "function") sfPlacePanel(); } catch(e){}') < src.index('if (p === "strategy"){ renderStrategyPage(); restorePageSub("strategy"); }'), "")
     check("#5979·#6036 검색 탭 항목 — 검색 조건 · 수정 · 추가(새로 만들기→추가) · 삭제(빨간 ×→삭제, sf-del 색 유지) · 지금 찾기 · 검색결과 : 00 종목(지금 찾기 옆) · 제외종목 · 조건 설명 박스(A/B)·토글 2개·대상 드롭다운·긴 요약 박스 제거",
           all(x in fin for x in ("검색 조건", 'id="sfCondEdit"', 'id="sfCondNew"', 'id="sfCondDel"',
                                   'id="sfRun"', ">지금 찾기<", 'id="sfCount"', "검색결과 : 00 종목", 'id="sfExcl"'))

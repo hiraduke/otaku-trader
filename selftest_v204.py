@@ -11121,6 +11121,97 @@ def t_sf_modal_6602_ui():
         except Exception: pass
 
 
+def t_sf_panel_tab_bleed_9396_ui():
+    """#9396 실화면 — 검색 패널(#stockFinderMask)·경계 핸들(#sfEdgeToggle)이 메인 외 화면(설정→접속관리 등)에 겹쳐 보이지 않는다."""
+    print("\n[15g-2] #9396 검색 패널 타 화면 겹침 — 설정→접속관리에서 경계 핸들·검색 패널이 남거나 열리지 않음")
+    src = open(DASH, encoding="utf-8").read()
+    check("#9396 정적 — showPage 가 메인 외 화면 전환 시 검색 패널·편집기를 닫고 sfPlacePanel 재실행(경계 핸들 숨김·위치 재계산)",
+          'try { if (typeof sfPlacePanel === "function") sfPlacePanel(); } catch(e){}' in src
+          and 'if (p !== "main"){\n    try { if (typeof SF !== "undefined" && SF){ if (SF.editOpen && typeof sfCloseEditor === "function") sfCloseEditor(); if (SF.open && typeof sfClose === "function") sfClose(); } } catch(e){}\n  }' in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#9396)", False, f"{type(e).__name__}: {e}")
+        return
+    errors = []
+    pw = browser = pg = None
+    try:
+        pw = sync_playwright().start()
+        browser = pw.chromium.launch(args=["--no-sandbox"])
+        pg = browser.new_page(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(BASE + "/", wait_until="domcontentloaded")
+        pg.wait_for_function("() => typeof sfPlacePanel === 'function' && !!document.getElementById('stockFinderMask')", timeout=20000)
+        time.sleep(1.5)
+        SNAP = """() => {
+          const q = s => document.querySelector(s);
+          const mask = document.getElementById('stockFinderMask');
+          const m = q('#stockFinderMask .sf-modal').getBoundingClientRect();
+          const e = document.getElementById('sfEdgeToggle'); const er = e.getBoundingClientRect();
+          const cl = q('.col-left').getBoundingClientRect();
+          return {page: (typeof page !== 'undefined' ? page : null), sfOpen: !!SF.open, maskOn: mask.classList.contains('on'),
+                  panel:[Math.round(m.left), Math.round(m.right), Math.round(m.width)],
+                  edgeHidden: e.hidden, edge:[Math.round(er.left), Math.round(er.top), Math.round(er.width), Math.round(er.height)],
+                  colLeftRight: Math.round(cl.right)};
+        }"""
+        main_edge = pg.evaluate(SNAP)["edge"]
+        # 메인: 검색 패널 정상 열림 (관심종목 오른쪽 경계)
+        pg.click('#btnStockFinderWl'); time.sleep(0.9)
+        m0 = pg.evaluate(SNAP)
+        check("#9396 실화면 — 메인에서 검색 패널 정상 열림(관심종목 오른쪽 경계 · 451px) · 경계 핸들 표시",
+              m0["sfOpen"] and m0["maskOn"] and not m0["edgeHidden"] and m0["panel"][0] == m0["colLeftRight"] and m0["panel"][2] == 451,
+              str(m0)[:240])
+        pg.evaluate("sfClose()"); time.sleep(0.4)
+        # 설정 → 접속관리: 경계 핸들 숨김 · 검색 패널 없음
+        pg.click('#rail button[data-page="settings"]'); time.sleep(0.5)
+        pg.click('#settingsSubtabs button[data-sub="security"]'); time.sleep(0.7)
+        s0 = pg.evaluate(SNAP)
+        # 예전 경계 핸들 자리(메인에서의 경계 x)를 실제 마우스로 클릭해도 검색 패널이 열리지 않는다
+        if main_edge[2] > 0:
+            pg.mouse.click(main_edge[0] + main_edge[2] / 2.0, main_edge[1] + 200); time.sleep(0.8)
+        s1 = pg.evaluate(SNAP)
+        check("#9396 실화면 — 설정→접속관리: 경계 핸들 숨김·검색 패널 없음 · 예전 경계 자리 클릭에도 검색 패널이 좌측에 열리지 않음",
+              s0["page"] == "settings" and s0["edgeHidden"] and not s0["maskOn"]
+              and s1["edgeHidden"] and not s1["sfOpen"] and not s1["maskOn"] and s1["panel"][2] == 0,
+              f"before={str(s0)[:150]} after={str(s1)[:150]}")
+        # 메인에서 검색 패널을 열어 둔 채 설정으로 넘어가도 패널이 닫힌다
+        pg.click('#rail button[data-page="main"]'); time.sleep(0.5)
+        pg.click('#btnStockFinderWl'); time.sleep(0.8)
+        pg.click('#rail button[data-page="settings"]'); time.sleep(0.6)
+        c0 = pg.evaluate(SNAP)
+        # 설정 4개 서브탭 + 전략 화면 모두 겹침 0건
+        sweep_ok = (c0["edgeHidden"] and not c0["sfOpen"] and not c0["maskOn"] and c0["panel"][2] == 0)
+        for sub in ("keys", "collect", "money", "security"):
+            pg.click(f'#settingsSubtabs button[data-sub="{sub}"]', timeout=4000); time.sleep(0.4)
+            g = pg.evaluate(SNAP)
+            sweep_ok = sweep_ok and g["page"] == "settings" and g["edgeHidden"] and not g["maskOn"] and g["panel"][2] == 0
+        pg.click('#rail button[data-page="strategy"]'); time.sleep(0.7)
+        g = pg.evaluate(SNAP)
+        sweep_ok = sweep_ok and g["page"] == "strategy" and g["edgeHidden"] and not g["maskOn"] and g["panel"][2] == 0
+        check("#9396 실화면 — 메인에서 검색 패널 연 채 설정 이동 시 자동 닫힘 · 설정 4개 서브탭(증권사 API·자료받기·계좌 설정·접속관리)·전략 화면 모두 검색 패널·경계 핸들 겹침 0건",
+              sweep_ok and not errors, f"carry={str(c0)[:150]} errors={str(errors[:2])[:120]}")
+        # 메인으로 돌아오면 경계 핸들·검색 패널이 정상 복귀
+        pg.click('#rail button[data-page="main"]'); time.sleep(0.6)
+        b0 = pg.evaluate(SNAP)
+        pg.click('#btnStockFinderWl'); time.sleep(0.8)
+        b1 = pg.evaluate(SNAP)
+        check("#9396 실화면 — 메인 복귀 시 경계 핸들 표시 복귀 · 검색 패널 정상 열림(관심종목 오른쪽 경계 451px) · 페이지 오류 0건",
+              not b0["edgeHidden"] and b1["sfOpen"] and b1["panel"][0] == b1["colLeftRight"] and b1["panel"][2] == 451 and not errors,
+              f"back={str(b0)[:150]} open={str(b1)[:150]} errors={str(errors[:2])[:120]}")
+    except Exception as e:  # noqa: BLE001
+        check("#9396 실화면 검증 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pg: pg.close()
+        except Exception: pass
+        try:
+            if browser: browser.close()
+        except Exception: pass
+        try:
+            if pw: pw.stop()
+        except Exception: pass
+
+
 def t_ui_followup_5592_5796_ui():
     """#5592·#5593 관심종목 상단 공간 정리 · #5597·#5598 분봉 라벨 '선택' · #5789 타점 전략명 체크(기본 OFF) · #5796·#5797 빠른주문 단일 드롭다운 [● 수동 ▾]."""
     print("\n[15e] #5592·#5593·#5597·#5598·#5789·#5796·#5797 후속 UI 4건 — 관심종목 공간 정리 · 분봉 라벨 · 타점 전략명 체크 · 빠른주문 단일 드롭다운")
@@ -17727,6 +17818,7 @@ def main():
         t_chart_ind_lines_971_975_ui()
         t_chart_ind_style_6416_ui()
         t_sf_modal_6602_ui()
+        t_sf_panel_tab_bleed_9396_ui()
         t_ui_followup_5592_5796_ui()
         t_ui_rules_6009_6016_ui()
         t_hover_tooltip_bg_6257()
