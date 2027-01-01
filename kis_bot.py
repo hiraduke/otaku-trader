@@ -201,6 +201,17 @@ def save_keys(data, base_dir=None):
 ACCOUNT_KINDS = ("paper", "real")
 # #2949 2단계: hts_id(HTS ID — 체결통보 H0STCNI0/H0STCNI9 구독용 · 선택) 추가. 비어 있으면 기존과 동일하게 동작한다.
 ACCOUNT_FIELDS = ("app_key", "app_secret", "account", "hts_id")
+# PR #221: 계좌별 증권사 구분 — 기존 저장분(broker 없음)은 100% "kis"(한국투자증권)로 취급한다.
+BROKERS = ("kis", "kiwoom")
+BROKER_LABELS = {"kis": "한국투자증권", "kiwoom": "키움증권"}
+
+
+def normalize_broker(value):
+    """증권사 구분 정규화 — 'kiwoom'(키움증권) 외에는 전부 'kis'(한국투자증권 기본값)."""
+    s = str(value or "").strip().lower()
+    if s in ("kiwoom", "키움", "키움증권"):
+        return "kiwoom"
+    return "kis"
 
 
 def _acct_enabled(v, default=True):
@@ -219,7 +230,8 @@ def _clean_account(acc, idx=0, kind="paper"):
     if not isinstance(acc, dict):
         return None
     out = {"id": str(acc.get("id") or f"{kind}_{idx + 1}").strip()[:40],
-           "label": str(acc.get("label") or "").strip()[:30]}
+           "label": str(acc.get("label") or "").strip()[:30],
+           "broker": normalize_broker(acc.get("broker"))}
     for f in ACCOUNT_FIELDS:
         v = acc.get(f)
         out[f] = str(v).strip()[:200] if isinstance(v, str) else ""
@@ -242,6 +254,7 @@ def _accounts_lists(data, kind):
         if legacy and (str(legacy.get("app_key") or "").strip() or str(legacy.get("account") or "").strip()):
             cur = [{"id": f"{kind}_default",
                     "label": "모의 1차" if kind == "paper" else "실전 1차",
+                    "broker": normalize_broker(legacy.get("broker")),
                     **{f: str(legacy.get(f) or "").strip() for f in ACCOUNT_FIELDS}}]
     out = []
     for i, a in enumerate(cur):
@@ -276,8 +289,10 @@ def list_accounts(kind=None, base_dir=None, masked=True):
             active = ids[0] if ids else ""
         rows = []
         for a in lst:
+            _br = a.get("broker") or "kis"
             row = {"id": a["id"], "label": a["label"], "active": a["id"] == active,
                    "enabled": bool(a.get("enabled", True)),
+                   "broker": _br, "broker_label": BROKER_LABELS.get(_br, "한국투자증권"),
                    "has_key": bool(a.get("app_key") and a.get("app_secret")),
                    "account": mask(a.get("account")), "app_key": mask(a.get("app_key")),
                    "app_secret": mask(a.get("app_secret")),
@@ -291,6 +306,21 @@ def accounts_raw(kind, base_dir=None):
     """원문 포함 계좌 목록 (내부·저장용)."""
     data = load_keys(base_dir) or {}
     return _accounts_lists(data, kind)
+
+
+def get_account(kind, account_id=None, base_dir=None):
+    """원문 포함 계좌 1건 (내부용). account_id 를 주면 그 계좌만, 없으면 활성(또는 첫) 계좌."""
+    kind = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, kind)
+    if not lst:
+        return None
+    want = str(account_id or "").strip()
+    if not want:
+        act = (data.get("active") or {}).get(kind) if isinstance(data.get("active"), dict) else ""
+        want = str(act or "")
+        return next((a for a in lst if a["id"] == want), None) or lst[0]
+    return next((a for a in lst if a["id"] == want), None)
 
 
 def save_account(kind, acc, base_dir=None, select=False):
@@ -311,10 +341,17 @@ def save_account(kind, acc, base_dir=None, select=False):
         have = {a["id"] for a in lst}
         while f"{kind}_{seq}" in have:
             seq += 1
-        row = {"id": f"{kind}_{seq}", "label": "", "app_key": "", "app_secret": "", "account": "", "hts_id": ""}
+        row = {"id": f"{kind}_{seq}", "label": "", "broker": "kis", "app_key": "", "app_secret": "", "account": "", "hts_id": ""}
         lst.append(row)
     idx = lst.index(row)
     inc_acc = dict(acc or {})
+    # 증권사 구분 — 값이 있으면 정규화해 반영하고, 빈 칸이면 기존 값 유지(새 계좌는 기본 kis)
+    if "broker" in inc_acc:
+        _bv = inc_acc.get("broker")
+        if isinstance(_bv, str) and _bv.strip():
+            inc_acc["broker"] = normalize_broker(_bv)
+        else:
+            inc_acc.pop("broker", None)
     if "hts_id" in inc_acc:
         hv = inc_acc.get("hts_id")
         if hv is None:
