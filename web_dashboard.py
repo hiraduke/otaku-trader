@@ -16039,16 +16039,11 @@ table.dt th.th-sell .ts-short{display:none}
 @media (min-width:1101px) and (max-width:1280px){
   body:not(.chart-popout) #page-main>.hts-grid{min-width:1466px}
 }
-/* #8973 시간·일·주·월·년을 눌러도 가운데 표 탭들이 옆으로 흔들리지 않게 — 탭마다 폭을 고정한다
-   (첫 탭 이름이 당일 종목별↔일자별↔주별↔월별↔연도별로 바뀌어도 나머지 탭 X 좌표 이동 0px · 개수 칸 .cnt 는 min-width 26px 고정) */
+/* #8973 시간·일·주·월·년을 눌러도 가운데 표 탭들이 옆으로 흔들리지 않게 — 이름이 바뀌는 첫 탭(당일 종목별↔일자별↔주별↔월별↔연도별)만 폭을 고정하고,
+   나머지 탭은 내용 폭 그대로 둔다(개수 칸 .cnt 는 min-width 26px·99+ 상한이라 개수가 바뀌어도 폭이 변하지 않는다 → 모든 탭 X 좌표 이동 0px · 글자 잘림 없음) */
 #midTabs{display:inline-flex;flex-wrap:nowrap!important;white-space:nowrap;flex:0 0 auto;min-width:0}
-#midTabs button{flex:0 0 auto;box-sizing:border-box;padding-left:4px!important;padding-right:4px!important;justify-content:center;text-align:center;overflow:hidden}
-#midTabs button:nth-child(1){width:70px}
-#midTabs button:nth-child(2){width:80px}
-#midTabs button:nth-child(3){width:116px}
-#midTabs button:nth-child(4){width:80px}
-#midTabs button:nth-child(5){width:92px}
-#midTabs button:nth-child(6){width:74px}
+#midTabs button{flex:0 0 auto;box-sizing:border-box;padding-left:4px!important;padding-right:4px!important;justify-content:center;text-align:center}
+#midTabs button:nth-child(1){width:88px;overflow:hidden}
 /* #8964 새 창은 연 폭(pw, 기본 900px) 아래로 줄어들지 않는다 — 창 리사이즈가 막혀도 레이아웃은 최소 폭을 지키고 가로 스크롤로 본다 */
 body.chart-popout{--popout-min-w:900px}
 body.chart-popout main{overflow-x:auto!important;overflow-y:hidden!important}

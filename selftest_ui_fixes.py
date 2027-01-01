@@ -7183,7 +7183,7 @@ def t19_orderlines_5390_5391():
           and "if (/^[0-9A-Z]{6}$/.test(sym) && Array.isArray(o[k])) out[sym] = o[k];" in js
           and "const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */" in js
           and "if (list.length) map[sym] = list; else delete map[sym];" in js
-          and "if (Object.keys(map).length) localStorage.setItem(DRAFT_KEY, JSON.stringify(map));" in js
+          and "if (Object.keys(map).length) draftStoreSet(DRAFT_KEY, JSON.stringify(map));" in js
           and "const list = Array.isArray(map[symU]) ? map[symU] : [];" in js
           and "JSON.stringify({code: sym, drafts: list})" not in js,
           "")
@@ -7992,7 +7992,7 @@ def t20_chart_cancel_avg_manual_5456_5494_5509():
             drawChart();
             const g = CH._geom;
             const vi = k - CH.view.start, v2 = k2 - CH.view.start;
-            const cx = Math.floor(g.xFor(vi)) + 0.5, cx2 = Math.floor(g.xFor(v2)) + 0.5;
+            const cx = +g.bodyGeom(vi).cx.toFixed(2), cx2 = +g.bodyGeom(v2).cx.toFixed(2);   /* 차트 폭이 달라져 X 가 정수에 떨어져도 그려진 점과 같은 좌표로 비교 */
             const dotR = Math.max(2.2, Math.min(4.2, g.slot * 0.34));
             const yClamp = v => Math.max(g.panM.y + dotR + 2, Math.min(g.panM.y + g.panM.h - dotR - 2, g.yFor(v)));
             const findDot = (col, px, py) => dots.find(o => o.col === col && Math.abs(o.x - px) <= 0.8 && Math.abs(o.y - py) <= 0.8);
@@ -12098,12 +12098,11 @@ def t27_period_click_tab_x_8973():
     가운데 표 탭(당일 종목별/보유종목/종목별 실현손익/체결내역/미체결내역/내 주문)이 옆으로 흔들리지 않는다."""
     print("\n[27] #8973 시간→일→주→월→년 전환 시 가운데 표 탭 X좌표·폭 이동 0px (탭 폭 고정)")
     src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-    check("#8973 정적 — #midTabs 6개 탭 폭 고정(nth-child 70/80/116/80/92/74px · padding 4px · justify-content:center) · 탭 줄 inline-flex nowrap · 그리드 열 minmax(256px,.86fr) minmax(640px,1.14fr) 고정 · .mid-tables min-width 640px",
+    check("#8973 정적 — #midTabs 이름이 바뀌는 첫 탭만 폭 고정(88px · padding 4px · 가운데 정렬 · overflow:hidden) · 나머지 탭은 내용 폭(개수 .cnt min-width 26px 고정) · 탭 줄 inline-flex nowrap · 그리드 열 minmax(256px,.86fr) minmax(640px,1.14fr) 고정 · .mid-tables min-width 640px",
           "#midTabs{display:inline-flex;flex-wrap:nowrap!important;white-space:nowrap;flex:0 0 auto;min-width:0}" in src
-          and "#midTabs button:nth-child(1){width:70px}" in src and "#midTabs button:nth-child(2){width:80px}" in src
-          and "#midTabs button:nth-child(3){width:116px}" in src and "#midTabs button:nth-child(4){width:80px}" in src
-          and "#midTabs button:nth-child(5){width:92px}" in src and "#midTabs button:nth-child(6){width:74px}" in src
-          and "#midTabs button{flex:0 0 auto;box-sizing:border-box;padding-left:4px!important;padding-right:4px!important;justify-content:center;text-align:center;overflow:hidden}" in src
+          and "#midTabs button:nth-child(1){width:88px;overflow:hidden}" in src
+          and "#midTabs button{flex:0 0 auto;box-sizing:border-box;padding-left:4px!important;padding-right:4px!important;justify-content:center;text-align:center}" in src
+          and "#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right" in src
           and ".mid-tables{min-width:640px}" in src
           and ".mid-row{grid-template-columns:minmax(256px,.86fr) minmax(640px,1.14fr)!important}" in src, "")
     try:

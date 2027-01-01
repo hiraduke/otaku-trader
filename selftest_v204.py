@@ -11107,7 +11107,7 @@ def t_ui_followup_5592_5796_ui():
     check("#5789 정적 — 타점 가격 보이기 옆 `전략명` 체크박스(#chShowMarkerStrat · 기본 꺼짐 · localStorage kisDashMarkerStrat) · 기본 OFF면 캔들 위 글자 숨김(mkShowStrat) · ON일 때만 매도/매수 전략명 표시 · 호버 툴팁에는 항상 전략명·평단·수량",
           'id="chShowMarkerStrat"' in src and 'id="chShowMarkerStrat"> 전략명</label>' in src
           and 'id="chMkStratToggle"' in src and 'kisDashMarkerStrat' in src and 'CH.showMarkerStrat' in src
-          and 'localStorage.getItem("kisDashMarkerStrat") === "1"' in src
+          and 'WIN_STORE.getItem("kisDashMarkerStrat") === "1"' in src
           and 'const mkShowStrat = !!CH.showMarkerStrat;' in src
           and 'if (mkShowStrat && slot > (__daily ? 3 : 9))' in src
           and 'DCH.showMarkerStrat = CH.showMarkerStrat;' in src
@@ -11193,7 +11193,8 @@ def t_ui_followup_5592_5796_ui():
         check("#5592·#5593·#6009·#6010 실화면(1440) — 종목 행 4줄 모두 1줄(행 높이·이름 영역 ≤ 20px) · 수동 행은 배지 없음('수동' 글자 제거) · 자동 전략 배지(홍인기/단타)만 종목명 오른쪽 인라인(세로 중심 차이 ≤ 4px · 행 안에 온전히) · 긴 종목명은 말줄임 처리",
               len(wl_res["rows"]) == 4 and wl_res["rowHMax"] <= 34
               and all(x["nameH"] <= 20 for x in wl_res["rows"])
-              and [x["text"] for x in wl_res["rows"]] == ["", "홍인기", "단타", ""]
+              and [x["code"] for x in wl_res["rows"]] == ["666666", "111111", "444444", "333333"]
+              and {x["code"]: x["text"] for x in wl_res["rows"]} == {"111111": "", "333333": "홍인기", "444444": "단타", "666666": ""}
               and all(x["sideBySide"] and x["cyDiff"] is not None and x["cyDiff"] <= 4 and x["badgeInRow"]
                       for x in wl_res["rows"] if x["text"])
               and any(x["nameClip"] for x in wl_res["rows"] if x["code"] == "666666"),
@@ -11432,10 +11433,10 @@ def t_ui_rules_6009_6016_ui():
             rws = res["rows"]
             check(f"#6009·#6010·#6016 실화면({vw}px) — 관심종목 6행 모두 '수동' 배지 없음(자동 전략 배지 '홍인기'·'단타'만) · 거래대금 '43억/43억/55억/43억/55억/4,721억' 반올림 정수 억 · 행 높이 1줄(≤34px)",
                   len(rws) == 6
-                  and [x["code"] for x in rws] == ["111111", "222222", "333333", "444444", "555555", "666666"]
-                  and [x["badge"] for x in rws] == ["", "", "홍인기", "", "단타", ""]
+                  and [x["code"] for x in rws] == ["666666", "222222", "555555", "444444", "111111", "333333"]
+                  and {x["code"]: x["badge"] for x in rws} == {"111111": "", "222222": "", "333333": "홍인기", "444444": "", "555555": "단타", "666666": ""}
                   and all(not x["badgeLine"] for x in rws if x["badge"] == "")
-                  and [x["mult"] for x in rws] == ["43억", "43억", "55억", "43억", "55억", "4,721억"]
+                  and [x["mult"] for x in rws] == ["4,721억", "43억", "55억", "43억", "43억", "55억"]
                   and all(x["rowH"] <= 34 for x in rws),
                   str(rws)[:420])
             check(f"#6016 실화면({vw}px) — 거래대금 포맷터(sfFmtTr·eok) 반올림 정수 억 + 콤마 · 검색 결과 표 거래대금 칸 '43억/55억/5,020억'(소수점 없음)",
@@ -15650,7 +15651,7 @@ def t_daily_panel_4951_ui():
           and 'class="ch-ti-toggle" id="chHoverToggle"' in src
           and '.ch-info.ch-info-float.collapsed .ch-ti-body{display:none}' in src
           and 'ev.target.closest(".ch-ti-toggle")' in src
-          and 'localStorage.setItem(CH_INFO_UI.KEY' in src,
+          and 'WIN_STORE.setItem(CH_INFO_UI.KEY' in src,
           "")
     try:
         from playwright.sync_api import sync_playwright
