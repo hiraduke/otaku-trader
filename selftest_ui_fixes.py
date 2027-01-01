@@ -7183,7 +7183,7 @@ def t19_orderlines_5390_5391():
           and "if (/^[0-9A-Z]{6}$/.test(sym) && Array.isArray(o[k])) out[sym] = o[k];" in js
           and "const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */" in js
           and "if (list.length) map[sym] = list; else delete map[sym];" in js
-          and "if (Object.keys(map).length) localStorage.setItem(DRAFT_KEY, JSON.stringify(map));" in js
+          and "if (Object.keys(map).length) draftStoreSet(DRAFT_KEY, JSON.stringify(map));" in js
           and "const list = Array.isArray(map[symU]) ? map[symU] : [];" in js
           and "JSON.stringify({code: sym, drafts: list})" not in js,
           "")
@@ -7992,7 +7992,7 @@ def t20_chart_cancel_avg_manual_5456_5494_5509():
             drawChart();
             const g = CH._geom;
             const vi = k - CH.view.start, v2 = k2 - CH.view.start;
-            const cx = Math.floor(g.xFor(vi)) + 0.5, cx2 = Math.floor(g.xFor(v2)) + 0.5;
+            const cx = +g.bodyGeom(vi).cx.toFixed(2), cx2 = +g.bodyGeom(v2).cx.toFixed(2);   /* 차트 폭이 달라져 X 가 정수에 떨어져도 그려진 점과 같은 좌표로 비교 */
             const dotR = Math.max(2.2, Math.min(4.2, g.slot * 0.34));
             const yClamp = v => Math.max(g.panM.y + dotR + 2, Math.min(g.panM.y + g.panM.h - dotR - 2, g.yFor(v)));
             const findDot = (col, px, py) => dots.find(o => o.col === col && Math.abs(o.x - px) <= 0.8 && Math.abs(o.y - py) <= 0.8);
@@ -8372,18 +8372,21 @@ def t22_chart_popout_5579():
     except Exception as e:  # noqa: BLE001
         check("chart_order_lines 모듈 로드(#5579)", False, f"{type(e).__name__}: {e}")
         return
-    check("#5579·#5936·#6349 정적 — ⧉ 새 창 버튼 · body.chart-popout 전체 화면 CSS(100vw×100vh) · BroadcastChannel('otaku-trader-chart-sync') + storage 폴백 + senderId 무시 · 종목별 창 이름 otaku_chart_<code> · 차단 안내 토스트 · #6349 팝업 좌측 관심종목 그리드 · #6350 주소 code 갱신 · #6352 `＋ 새 창`",
+    check("#5579·#5936·#6349·#8924~#8929 정적 — ⧉ 새 창 버튼 · body.chart-popout 전체 화면 CSS(100vw×100vh) · BroadcastChannel('otaku-trader-chart-sync') + storage 폴백 + senderId 무시 · 새 창 슬롯 이름(otaku_chart_w1~w10 · 최대 10개 POPOUT_MAX) · 차단 안내 토스트 · #6349 팝업 좌측 관심종목 그리드 · #6350 주소 code 갱신 · #6352 `＋ 새 창` · 창별 저장소 WIN_STORE · 관심종목만 연동",
           'id="btnChartPopout"' in src and "⧉ 새 창" in src and 'title="메인 차트를 별도 팝업창으로 크게 열기"' in src
           and "body.chart-popout .topbar" in src and "body.chart-popout .chart-panel{display:flex!important" in src
           and "width:100vw!important" in src and "height:100vh!important" in src
           and 'const BC_NAME = "otaku-trader-chart-sync"' in src and "new BroadcastChannel(BC_NAME)" in src
           and 'STORE_KEY = "kisDashChartSyncEvent"' in src and "msg.senderId === SID" in src
-          and 'const baseName = "otaku_chart_"' in src and "window.open(url, winName," in src and "function chartPopoutFixedCode(){" in src
+          and 'const POPOUT_WIN_NAME_PREFIX = "otaku_chart_"' in src and "const POPOUT_MAX = 10;" in src
+          and "function popoutFreeSlot(){" in src and "function initPopoutSlotRegistry(){" in src
+          and "window.open(url, winName," in src and "function chartPopoutFixedCode(){" in src
           and "팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 눌러 주세요." in src
           and "CHART_POPOUT_PARAMS" in src and 'q.set("popout", "chart")' in src
           and "body.chart-popout .hts-grid{display:grid!important" in src and "grid-template-areas:\"left chart\"" in src
-          and "btnChartPopoutNew" in src and "＋ 새 창" in src and "openChartPopout({unique: true})" in src
+          and "btnChartPopoutNew" in src and "＋ 새 창" in src and "nb.onclick = () => openChartPopout();" in src
           and "function chartPopoutSyncUrl(code, tf){" in src and "if (CHART_POPOUT) return;" in src
+          and "const WIN_STORE = (() => {" in src and 'if (CHART_POPOUT && String(type) !== "watchlist") return;' in src
           and "function reloadFromPeers(reason){" in js and "broadcastOrderLines(" in js and "reloadFromPeers: reloadFromPeers" in js, "")
     try:
         from playwright.sync_api import sync_playwright
@@ -8462,8 +8465,8 @@ def t22_chart_popout_5579():
               panel: cs('.chart-panel'), qbar: cs('#chartQuickBar'), foot: cs('.chart-foot'),
               qacct: (document.getElementById('chartQuickAcct') || {}).value, btn: (document.getElementById('btnChartPopout') || {}).textContent.trim(),
               cvW: Math.round(cbr.width), cvH: Math.round(cbr.height), cvPw: cv.width, cvPh: cv.height}; })()""")
-        check("#5579·#6349 ⧉ 새 창 클릭 → ?popout=chart&code=005930&tf=D&mode=dry 팝업 열림 · body.chart-popout · 상단 바·레일·가운데/우 패널·하단 상태바 숨김 · **좌측 관심종목 패널 + 차트가 화면 전체(100vw×100vh)를 나눠 채움** · 캔버스 선명 렌더 · 수동 주문 바(빠른주문) 표시 · 버튼 `× 팝업 닫기`",
-              "popout=chart" in pop_url and "code=005930" in pop_url and "tf=D" in pop_url and "mode=dry" in pop_url
+        check("#5579·#6349·#8925 ⧉ 새 창 클릭 → ?popout=chart&win=w1&code=005930&tf=D&mode=dry 팝업 열림 · body.chart-popout · 상단 바·레일·가운데/우 패널·하단 상태바 숨김 · **좌측 관심종목 패널 + 차트가 화면 전체(100vw×100vh)를 나눠 채움** · 캔버스 선명 렌더 · 수동 주문 바(빠른주문) 표시 · 버튼 `× 팝업 닫기`",
+              "popout=chart" in pop_url and "win=w1" in pop_url and "code=005930" in pop_url and "tf=D" in pop_url and "mode=dry" in pop_url
               and "chart-popout" in pin["cls"] and pin["page"] == "main" and pin["sym"] == "005930" and pin["tf"] == "D" and pin["mode"] == "dry"
               and pin["topbar"]["d"] == "none" and pin["mid"]["d"] == "none" and pin["right"]["d"] == "none" and pin["status"]["d"] == "none"
               and pin["left"]["d"] != "none" and 200 <= pin["left"]["w"] <= 300 and pin["left"]["h"] == pin["ih"] and pin["left"]["x"] == 0
@@ -8506,31 +8509,35 @@ def t22_chart_popout_5579():
                 cvPw: document.getElementById('chart').width, panelW: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().width),
                 leftW: Math.round(document.querySelector('.col-left').getBoundingClientRect().width),
                 panelH: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().height),
+                minW: chartPopoutInfo().minWidth, mainSw: document.querySelector('main').scrollWidth, mainCw: document.querySelector('main').clientWidth,
                 footGone: !document.querySelector('.chart-foot'), panelB: Math.round(document.querySelector('.chart-panel').getBoundingClientRect().bottom)}))()""")
             pop.set_viewport_size({"width": 1400, "height": 820})
             time.sleep(0.5)
         except Exception as e:  # noqa: BLE001
             rz = {"err": str(e)}
-        check("#5579·#6349 팝업 창 크기 변경(1200×700) — ResizeObserver 로 캔버스가 새 폭에 맞춰 다시 그려지고(백킹 스토어 폭 = 표시 폭) 좌측 관심종목 + 차트 패널이 100vw×100vh 를 정확히 나눠 채움 · 하단 조작 바 없음(#5882)",
-              rz.get("iw") == 1200 and rz.get("ih") == 700 and rz.get("cvW") == rz.get("cvPw") and rz.get("cvW", 0) >= 1200 - rz.get("leftW", 400) - 20
-              and abs(rz.get("panelW", 0) + rz.get("leftW", 0) - 1200) <= 2 and rz.get("panelH") == 700 and rz.get("footGone") and rz.get("panelB") == 700, str(rz)[:220])
-        # 주문선 초안 양방향 동기화 (BroadcastChannel + 공유 localStorage)
+        # #8964 새 창은 연 폭(pw=minW) 아래로 찌그러지지 않는다 — 1200 으로 줄여도 레이아웃은 minW(연 폭)를 지키고 가로 스크롤로 보이며 캔버스는 그 폭에 맞춰 다시 그려진다
+        check("#5579·#6349·#8964 팝업 창 크기 변경(1200×700) — ResizeObserver 로 캔버스가 표시 폭에 맞춰 다시 그려지고(백킹 스토어 폭 = 표시 폭) · 새 창은 연 폭(minW) 아래로 줄지 않아 좌측 관심종목 + 차트 패널이 minW×100vh 를 채우고 가로 스크롤(main scrollWidth ≥ minW) · 하단 조작 바 없음(#5882)",
+              rz.get("iw") == 1200 and rz.get("ih") == 700 and rz.get("cvW") == rz.get("cvPw") and rz.get("cvW", 0) >= rz.get("minW", 99999) - rz.get("leftW", 400) - 20
+              and abs(rz.get("panelW", 0) + rz.get("leftW", 0) - rz.get("minW", 0)) <= 2 and rz.get("minW", 0) >= 900
+              and rz.get("mainSw", 0) >= rz.get("minW", 0) and rz.get("mainCw") == 1200
+              and rz.get("panelH") == 700 and rz.get("footGone") and rz.get("panelB") == 700, str(rz)[:260])
+        # #8927·#8928 주문선 초안은 창마다 독립(WIN_STORE · 팝업 sessionStorage) — 메인↔팝업 서로 연동되지 않는다
         pg.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_buy'); s.value='-1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
+        time.sleep(1.0)
+        d1 = {"main": pg.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().map(d => [d.kind, d.price, d.qty]), dom: document.querySelectorAll('#chartOrderLines .col-item').length}))()"""),
+              "pop": pop.evaluate("ChartOrderLines.drafts().length"), "popSs": pop.evaluate("sessionStorage.getItem('kisDashOrderLineDrafts')")}
+        check("#8928 메인 창에서 주문선 초안(매수 -1.0%) 추가 → 팝업 창에는 연동되지 않음(메인 초안 1개·DOM 1개 · 팝업 0개 · 팝업 sessionStorage 비어 있음)",
+              len(d1["main"]["drafts"]) == 1 and d1["main"]["drafts"][0][0] == "buy" and d1["main"]["drafts"][0][2] > 0 and d1["main"]["dom"] == 1
+              and d1["pop"] == 0 and d1["popSs"] is None, str(d1)[:260])
+        pop.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_sell'); s.value='1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
         try:
             pop.wait_for_function("ChartOrderLines.drafts().length === 1", timeout=6000)
         except Exception:
             pass
-        d1 = pop.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().map(d => [d.kind, d.price, d.qty]), dom: document.querySelectorAll('#chartOrderLines .col-item').length}))()""")
-        check("#5579 메인 창에서 주문선 초안(매수 -1.0%) 추가 → 팝업 창에 BroadcastChannel 로 즉시 반영(초안 1개 · 차트 주문선 DOM 1개)",
-              len(d1["drafts"]) == 1 and d1["drafts"][0][0] == "buy" and d1["drafts"][0][2] > 0 and d1["dom"] == 1, str(d1)[:220])
-        pop.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_sell'); s.value='1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
-        try:
-            pg.wait_for_function("ChartOrderLines.drafts().length === 2", timeout=6000)
-        except Exception:
-            pass
-        d2 = pg.evaluate(r"""(() => ({drafts: ChartOrderLines.drafts().map(d => [d.kind, d.price, d.qty]), dom: document.querySelectorAll('#chartOrderLines .col-item').length}))()""")
-        check("#5579 팝업 창에서 주문선 초안(매도 +1.0%) 추가 → 메인 창에 즉시 반영(초안 2개 · 매수·매도 · DOM 2개)",
-              len(d2["drafts"]) == 2 and sorted(x[0] for x in d2["drafts"]) == ["buy", "sell"] and d2["dom"] == 2, str(d2)[:220])
+        time.sleep(0.9)
+        d2 = {"pop": pop.evaluate("ChartOrderLines.drafts().map(d => d.kind)"), "main": pg.evaluate("ChartOrderLines.drafts().map(d => d.kind)")}
+        check("#8928 팝업 창에서 주문선 초안(매도 +1.0%) 추가 → 메인 창에는 연동되지 않음(팝업 매도 1개 · 메인은 자기 매수 1개 그대로)",
+              d2["pop"] == ["sell"] and d2["main"] == ["buy"], str(d2)[:240])
         # #5936 종목별 독립 팝업 — 팝업은 주소 code(005930) 고정: 메인 종목 전환에 덮어써지지 않고, 팝업 종목 전환도 메인을 바꾸지 않는다
         pg.evaluate("selectSymbol('000660')")
         time.sleep(0.7)
@@ -8554,36 +8561,47 @@ def t22_chart_popout_5579():
         time.sleep(0.5)
         pg.evaluate("sendOrder({mode:'dry', code:'005930', side:'buy', type:'limit', qty:10, price:10000}, '테스트')")
         try:
-            pop.wait_for_function("ChartOrderLines.pending().length === 1", timeout=6000)
+            pop.wait_for_function("ChartOrderLines.pending().length === 1", timeout=9000)
         except Exception:
             pass
         po = pop.evaluate("(ChartOrderLines.pending()[0] || {}).odno || ''")
         if po:
             pg.evaluate("(o) => cancelRecentOrderApi('dry', '005930', o)", po)
             try:
-                pop.wait_for_function("ChartOrderLines.pending().length === 0", timeout=6000)
+                pop.wait_for_function("ChartOrderLines.pending().length === 0", timeout=9000)
             except Exception:
                 pass
         pend = {"odno": po, "pop": pop.evaluate("ChartOrderLines.pending().length"), "main": pg.evaluate("ChartOrderLines.pending().length")}
-        check("#5579 주문 전송·취소 동기화 — 메인 호가 주문(가상 지정가 10,000원 10주 미체결 대기)이 팝업 차트 주문선에 즉시 나타나고, 미체결 취소 후 양 창에서 사라짐",
+        check("#8927·#8929 미체결 주문(서버 상태)은 창별 독립이어도 차트에 보인다 — 메인 호가 주문(가상 지정가 10,000원 10주 미체결 대기)이 팝업 차트 주문선에 주기 조회로 나타나고, 미체결 취소 후 양 창에서 사라짐",
               po.startswith("DRY-") and pend["pop"] == 0 and pend["main"] == 0, str(pend))
-        # 수동 모드 동기화(BroadcastChannel) — 외부 메시지로 live 전환 → 양 창 반영
+        # #8928 수동 모드도 창마다 독립 — 외부 mode 메시지는 메인만 따르고 팝업은 따르지 않는다 · 팝업 계좌 변경도 메인에 전파 0
         pg.evaluate("window.__tbc = new BroadcastChannel('otaku-trader-chart-sync'); window.__tbc.postMessage({type:'mode', mode:'live', senderId:'selftest-external'});")
         try:
             pg.wait_for_function("mode === 'live'", timeout=6000)
-            pop.wait_for_function("mode === 'live'", timeout=6000)
         except Exception:
             pass
-        mod1 = {"main": pg.evaluate("mode"), "pop": pop.evaluate("mode"), "acct": pop.evaluate("document.getElementById('chartQuickAcct').value")}
+        time.sleep(0.5)
+        mod1 = {"main": pg.evaluate("mode"), "pop": pop.evaluate("mode"), "popAcct": pop.evaluate("document.getElementById('chartQuickAcct').value")}
         pg.evaluate("window.__tbc.postMessage({type:'mode', mode:'dry', senderId:'selftest-external'});")
         try:
             pg.wait_for_function("mode === 'dry'", timeout=6000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        pop.evaluate("ChartOrderLines._applyAcct('live')")
+        time.sleep(0.8)
+        mod2 = {"pop": pop.evaluate("mode"), "main": pg.evaluate("mode"), "mainLs": pg.evaluate("localStorage.getItem('kisDashMode')"),
+                "popUrl": pop.evaluate("location.search"), "popAcct": pop.evaluate("document.getElementById('chartQuickAcct').value")}
+        pop.evaluate("ChartOrderLines._applyAcct('dry')")
+        try:
             pop.wait_for_function("mode === 'dry'", timeout=6000)
         except Exception:
             pass
-        check("#5579 수동 모드 동기화 — BroadcastChannel('otaku-trader-chart-sync') 메시지로 가상→모의 전환 시 양 창 mode·팝업 빠른주문 계좌(live)가 함께 바뀌고 다시 가상으로 복귀",
-              mod1["main"] == "live" and mod1["pop"] == "live" and mod1["acct"] == "live" and pg.evaluate("mode") == "dry" and pop.evaluate("mode") == "dry",
-              str(mod1))
+        check("#8928 수동 모드 독립 — 외부 mode 브로드캐스트는 메인만 따르고(live→dry) 팝업은 dry 그대로 · 팝업에서 계좌를 모의(live)로 바꿔도 메인은 dry 그대로(메인 localStorage kisDashMode 미변경 · 팝업 주소만 mode=live 로 갱신)",
+              mod1["main"] == "live" and mod1["pop"] == "dry" and mod1["popAcct"] == "dry"
+              and mod2["pop"] == "live" and mod2["main"] == "dry" and mod2["mainLs"] != "live" and mod2["popAcct"] == "live"
+              and "mode=live" in mod2["popUrl"] and pop.evaluate("mode") == "dry",
+              str((mod1, mod2))[:320])
         # 팝업 차단 안내
         pg.evaluate("window.__origOpen = window.open; window.open = function(){ return null; };")
         pg.click("#btnChartPopout")
@@ -8641,7 +8659,8 @@ def t23_chart_expand_multipop_5934():
           and "body.chart-expanded .mid-row{display:none!important}" in src
           and 'body.chart-expanded .hts-grid{grid-template-areas:"left chart right" ". chart right"}' in src
           and "body.chart-popout #btnChartExpand{display:none!important}" in src
-          and 'const baseName = "otaku_chart_"' in src and "function chartPopoutFixedCode(){" in src
+          and 'const POPOUT_WIN_NAME_PREFIX = "otaku_chart_"' in src and 'const POPOUT_MAX = 10;' in src
+          and "function popoutFreeSlot(){" in src and "function initPopoutSlotRegistry(){" in src and "function chartPopoutFixedCode(){" in src
           and "if (CHART_POPOUT) return;" in src and "!window.__chartSyncApplying && !CHART_POPOUT" in src
           and "function chartExpandEscBlocked(ev){" in src
           and "initChartExpandUi();" in src and "}, true);" in src, "")
@@ -8663,7 +8682,7 @@ def t23_chart_expand_multipop_5934():
         json.dump(c1, open(os.path.join(run_dir, "chart_000660.json"), "w", encoding="utf-8"), ensure_ascii=False)
     except Exception:
         pass
-    p = None; b = None; ctx = None; popOnly = None; popA = None; popB = None; popC = None
+    p = None; b = None; ctx = None; popOnly = None; popA = None; popB = None; popC = None; popD = None
     try:
         p = sync_playwright().start()
         b = p.chromium.launch()
@@ -8809,8 +8828,8 @@ def t23_chart_expand_multipop_5934():
             pass
         time.sleep(0.6)
         a1 = popA.evaluate("({name: window.name, url: location.search, sym: CH.symbol, ob: OB.code, title: document.title, d: getComputedStyle(document.getElementById('btnChartExpand')).display})")
-        check("#5936 005930 에서 `⧉ 새 창` — 창 이름 `otaku_chart_005930` · 주소 code=005930 · 자기 종목 차트·호가(OB.code 005930) 표시 · 팝업 제목에 종목 코드 · `⤢ 크게` 숨김",
-              a1["name"] == "otaku_chart_005930" and "code=005930" in a1["url"] and a1["sym"] == "005930"
+        check("#5936·#8924 005930 에서 `⧉ 새 창` — 빈 슬롯 1번 창 이름 `otaku_chart_w1` · 주소 win=w1&code=005930 · 자기 종목 차트·호가(OB.code 005930) 표시 · 팝업 제목에 종목 코드 · `⤢ 크게` 숨김",
+              a1["name"] == "otaku_chart_w1" and "win=w1" in a1["url"] and "code=005930" in a1["url"] and a1["sym"] == "005930"
               and a1["ob"] == "005930" and "005930" in a1["title"] and a1["d"] == "none", str(a1)[:260])
         # 메인에서 다른 종목(000660)으로 전환 → 팝업 A 는 덮어써지지 않고 005930 고정 유지
         pg.evaluate("selectSymbol('000660')")
@@ -8833,15 +8852,24 @@ def t23_chart_expand_multipop_5934():
         time.sleep(0.7)
         b1 = popB.evaluate("({name: window.name, url: location.search, sym: CH.symbol, dataCode: CH.data.code, ob: OB.code, title: document.title})")
         a3 = popA.evaluate("({closed: window.closed, sym: CH.symbol, dataCode: (CH.data||{}).code, name: window.name})")
-        check("#5936 종목별 다중 팝업 — 메인이 000660 으로 바뀌어도 팝업 A(otaku_chart_005930)는 005930 고정 유지 · `⧉ 새 창`을 누르면 000660 은 별도 창 B(otaku_chart_000660 · code=000660 · 호가 000660)로 새로 열려 두 종목 팝업이 동시에 독립 표시",
+        check("#5936·#8924 종목별 다중 팝업 — 메인이 000660 으로 바뀌어도 팝업 A(otaku_chart_w1)는 005930 고정 유지 · `⧉ 새 창`을 누르면 000660 은 별도 창 B(otaku_chart_w2 · win=w2 · code=000660 · 호가 000660)로 새로 열려 두 종목 팝업이 동시에 독립 표시",
               a2["sym"] == "005930" and a2["dataCode"] == "005930" and (not a2["closed"])
-              and b1["name"] == "otaku_chart_000660" and "code=000660" in b1["url"] and b1["sym"] == "000660"
+              and b1["name"] == "otaku_chart_w2" and "win=w2" in b1["url"] and "code=000660" in b1["url"] and b1["sym"] == "000660"
               and b1["dataCode"] == "000660" and b1["ob"] == "000660" and "000660" in b1["title"]
-              and a3["name"] == "otaku_chart_005930" and a3["sym"] == "005930" and a3["dataCode"] == "005930" and (not a3["closed"]), str((a2, b1, a3))[:400])
-        # 같은 종목(000660) `⧉ 새 창` 다시 → 창 B 재사용(새 창 안 늘어남) · 팝업 종목 전환은 메인을 바꾸지 않음
+              and a3["name"] == "otaku_chart_w1" and a3["sym"] == "005930" and a3["dataCode"] == "005930" and (not a3["closed"]), str((a2, b1, a3))[:400])
+        # #8924·#8925 같은 종목(000660) `⧉ 새 창` 다시 → 이전 창을 재사용하지 않고 새 창(다음 빈 슬롯 w3)이 하나 더 열린다 · 팝업 종목 전환은 메인을 바꾸지 않음
         n_pages_before = len(ctx.pages)
-        re1 = pg.evaluate("(() => { const w = openChartPopout(); return w ? w.name : null; })()")
-        time.sleep(0.5)
+        pages_before = list(ctx.pages)
+        with ctx.expect_page(timeout=8000) as pinfoD:
+            re1 = pg.evaluate("(() => { const w = openChartPopout(); return w ? w.name : null; })()")
+        popD = pinfoD.value
+        popD.on("pageerror", lambda e: errs.append("D:" + str(e)))
+        popD.wait_for_load_state("domcontentloaded")
+        try:
+            popD.wait_for_function("CH.data && CH.data.code==='000660' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.6)
         n_pages_after = len(ctx.pages)
         main_before = pg.evaluate("CH.symbol")
         popA.evaluate("selectSymbol('000660')")
@@ -8849,9 +8877,13 @@ def t23_chart_expand_multipop_5934():
         a4 = popA.evaluate("({sym: CH.symbol, dataCode: (CH.data||{}).code})")
         main_after = pg.evaluate("CH.symbol")
         b2 = popB.evaluate("CH.symbol")
-        check("#5936 같은 종목 재클릭 — 창 이름 otaku_chart_000660 재사용(창 수 그대로) · 팝업 A 에서 종목을 바꿔도 메인(000660)과 팝업 B(000660)는 덮어쓰이지 않음",
-              re1 == "otaku_chart_000660" and n_pages_after == n_pages_before and a4["sym"] == "000660" and a4["dataCode"] == "000660"
-              and main_before == "000660" and main_after == "000660" and b2 == "000660", str((re1, n_pages_before, n_pages_after, a4, main_after, b2))[:300])
+        d1 = popD.evaluate("({name: window.name, url: location.search, sym: CH.symbol, dataCode: (CH.data||{}).code, slot: chartPopoutInfo().slot})")
+        check("#8924·#8925 같은 종목 재클릭 — 창 B 재사용 없이 새 창 D(otaku_chart_w3 · win=w3 · code=000660)가 하나 더 열림(창 수 +1) · 팝업 A 에서 종목을 바꿔도 메인(000660)·팝업 B(000660)·D(000660)는 그대로",
+              re1 == "otaku_chart_w3" and n_pages_after == n_pages_before + 1 and not popD.is_closed()
+              and d1["name"] == "otaku_chart_w3" and d1["slot"] == 3 and "win=w3" in d1["url"] and "code=000660" in d1["url"]
+              and d1["sym"] == "000660" and d1["dataCode"] == "000660"
+              and a4["sym"] == "000660" and a4["dataCode"] == "000660"
+              and main_before == "000660" and main_after == "000660" and b2 == "000660", str((re1, n_pages_before, n_pages_after, a4, d1, main_after, b2))[:400])
         # ⑨ #6349~#6352 팝업 안 `＋ 새 창` — 같은 종목으로 창을 하나 더(고유 이름) · 팝업 좌측 관심종목 클릭은 그 팝업만 바꿈
         main_new_btn = pg.evaluate("document.getElementById('btnChartPopoutNew') ? 'present' : 'absent'")
         with popA.expect_popup(timeout=8000) as pinfoC:
@@ -8873,18 +8905,18 @@ def t23_chart_expand_multipop_5934():
         time.sleep(1.2)
         c2 = popC.evaluate("({sym: CH.symbol, url: location.search})")
         afterA = popA.evaluate("CH.symbol"); afterB = popB.evaluate("CH.symbol"); afterMain = pg.evaluate("CH.symbol")
-        check("#6352 팝업 안 `＋ 새 창` — 지금 종목으로 새 팝업이 하나 더 열리고(창 이름 otaku_chart_<code>_… 고유) · 그 팝업 좌측 관심종목을 눌러도 다른 팝업·메인은 그대로 · 그 팝업 주소만 code=… 로 갱신 · 메인창에는 `＋ 새 창` 버튼 없음",
+        check("#6352·#8924·#8925 팝업 안 `＋ 새 창` — 지금 종목으로 다음 빈 슬롯 창(otaku_chart_w4 · win=w4)이 하나 더 열림 · 그 팝업 좌측 관심종목을 눌러도 다른 팝업·메인은 그대로 · 그 팝업 주소만 code=… 로 갱신 · 메인창에는 `＋ 새 창` 버튼 없음",
               main_new_btn == "absent" and c1["rows"] >= 5 and c1["target"]
-              and c1["name"].startswith("otaku_chart_") and c1["name"].count("_") >= 3 and c1["sym"] == beforeA
+              and c1["name"] == "otaku_chart_w4" and "win=w4" in c1["url"] and c1["sym"] == beforeA
               and c2["sym"] == c1["target"] and ("code=" + c2["sym"]) in c2["url"]
               and afterA == beforeA and afterB == beforeB and afterMain == beforeMain, str((main_new_btn, c1, c2, beforeA, afterA, beforeB, afterB, beforeMain, afterMain))[:400])
-        check("#5934·#5935·#5936 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:220])
+        check("#5934·#5935·#5936·#8924 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:220])
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
         check("Playwright #5934 차트 크게 토글·다중 팝업 테스트 실행", False, f"{type(e).__name__}: {e}")
     finally:
-        for _pg in (popOnly, popA, popB, popC):
+        for _pg in (popOnly, popA, popB, popC, popD):
             try:
                 if _pg: _pg.close()
             except Exception: pass
@@ -10110,7 +10142,13 @@ def t24_orderline_style_and_buy_eod_5947():
         pop.goto(base + "/?popout=chart&code=005930&tf=D&mode=dry", wait_until="domcontentloaded")
         try:
             pop.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0 && typeof ChartOrderLines !== 'undefined'", timeout=20000)
-            pop.wait_for_function("ChartOrderLines.drafts().length === 2 && ChartOrderLines.pending().length === 1", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.5)
+        # #8927·#8928 팝업은 자기 저장소(sessionStorage)를 쓴다 — 메인 초안과 연동되지 않으므로 이 팝업 안에서 초안 1개(매수)를 만든다 (미체결은 서버 상태라 주기 조회로 보인다)
+        pop.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_buy'); s.value='-1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
+        try:
+            pop.wait_for_function("ChartOrderLines.drafts().length === 1 && ChartOrderLines.pending().length === 1", timeout=12000)
         except Exception:
             pass
         time.sleep(0.6)
@@ -11512,6 +11550,640 @@ def t27_marker_bubble_cond_6568():
         try: httpd.shutdown(); httpd.server_close()
         except Exception: pass
 
+
+# ---------------------------------------------------------------- [24] #8924·#8925·#8927~#8929 차트 새 창 10개 · 창별 독립 · 관심종목만 연동
+def t24_chart_popout_multi10_8924():
+    """#8924 대표 '새창이 하나밖에 안되네' · #8925 '10개까지는 띄울수 있도록' · #8927 '각각의 창이 독립적으로 움직이게'
+    · #8928 '메인창이나 각각의 창에 연동되지 않게' · #8929 '관심종목은 연동이 되고 나머지는 연동이 안되게'."""
+    print("\n[24] #8924·#8925·#8927~#8929 차트 새 창 최대 10개 · 창별 독립(종목·봉·지표·모드·주문선) · 관심종목만 연동")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    try:
+        import chart_order_lines as col
+        js = col.order_lines_js()
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#8924)", False, f"{type(e).__name__}: {e}")
+        return
+    check("#8924·#8925 정적 — 최대 10 슬롯(POPOUT_MAX=10) · 빈 슬롯 찾기/점유/해제 · 창마다 자기 슬롯 등록 + 닫힘(pagehide) 해제 · 슬롯 고정 창 이름 otaku_chart_wN · 10개 초과 안내 · 팝업 전용 `＋ 새 창`",
+          "const POPOUT_MAX = 10;" in src and 'const POPOUT_WIN_NAME_PREFIX = "otaku_chart_";' in src
+          and "function popoutFreeSlot(){" in src and "function popoutSlotClaim(n, token){" in src
+          and "function popoutSlotRelease(n, token){" in src and "function popoutSlotsRead(){" in src
+          and "function initPopoutSlotRegistry(){" in src and 'window.addEventListener("pagehide"' in src
+          and "const winName = POPOUT_WIN_NAME_PREFIX + winId;" in src
+          and "새 창은 최대 ${POPOUT_MAX}개까지 열 수 있습니다" in src
+          and "nb.onclick = () => openChartPopout();" in src and "openChartPopout({unique: true})" not in src, "")
+    check("#8927·#8928·#8929 정적 — 창별 저장소 WIN_STORE(팝업 sessionStorage · 메인 localStorage) · 팝업은 관심종목 외 상태 브로드캐스트 안 함 · 관심종목 변경 브로드캐스트(추가·삭제·전체삭제·가져오기·종목찾기) · 수신은 관심종목만 재조회 · 주문선 초안도 창별 저장",
+          "const WIN_STORE = (() => {" in src and "isPop ? window.sessionStorage : window.localStorage" in src
+          and 'if (CHART_POPOUT && String(type) !== "watchlist") return;' in src
+          and 'if (msg.type === "watchlist"){' in src and "if (CHART_POPOUT) return;" in src
+          and src.count('chartSyncBroadcast("watchlist"') >= 6
+          and "function draftStoreGet(k)" in js and "function draftStoreSet(k, v)" in js
+          and "WIN_STORE.getItem(k)" in js, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#8924)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#8924)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    run_dir = os.path.join(WORK, "run")
+    try:
+        c0 = json.load(open(os.path.join(run_dir, "chart_005930.json"), encoding="utf-8"))
+        c1 = dict(c0); c1["code"] = "000660"
+        json.dump(c1, open(os.path.join(run_dir, "chart_000660.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception:
+        pass
+    p = None; b = None; ctx = None; pops = []
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("main:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0 && OB.code==='005930'", timeout=20000)
+        time.sleep(0.7)
+        # ① 같은 종목에서 `⧉ 새 창`을 10번 눌러 → 서로 다른 새 창 10개
+        for i in range(1, 11):
+            with pg.expect_popup(timeout=10000) as pi:
+                pg.click("#btnChartPopout")
+            pp = pi.value
+            pp.on("pageerror", lambda e, n=i: errs.append(f"pop{n}:" + str(e)))
+            pp.wait_for_load_state("domcontentloaded")
+            try:
+                pp.wait_for_function("typeof chartPopoutInfo === 'function' && chartPopoutInfo().slot > 0 && typeof CH !== 'undefined'", timeout=15000)
+            except Exception:
+                pass
+            pops.append(pp)
+        try:
+            pops[0].wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+            pops[1].wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.8)
+        infos = [pp.evaluate("chartPopoutInfo()") for pp in pops]
+        names = [pp.evaluate("window.name") for pp in pops]
+        urls = [pp.evaluate("location.search") for pp in pops]
+        check("#8924·#8925 같은 종목에서 `⧉ 새 창` 10번 클릭 — 하나에 갇히지 않고 창 이름이 다른 새 창 10개가 열림(otaku_chart_w1~w10 · win=w1~w10 · 슬롯 1~10 · 팝업 전용 sessionStorage) · 페이지 11개(메인+10)",
+              len(ctx.pages) == 11 and [x["slot"] for x in infos] == list(range(1, 11))
+              and names == [f"otaku_chart_w{i}" for i in range(1, 11)]
+              and all(f"win=w{i}" in urls[i - 1] for i in range(1, 11))
+              and all(x["store"] == "session" and x["popout"] and x["winId"] == f"w{i}" for i, x in enumerate(infos, 1)),
+              str((len(ctx.pages), names, [x["slot"] for x in infos]))[:320])
+        # ② 11번째 클릭 → 실제 열린 창이 10개이므로 새 창 없이 안내
+        n0 = len(ctx.pages)
+        pg.click("#btnChartPopout")
+        time.sleep(0.4)
+        t11 = pg.evaluate("({on: document.getElementById('toast').classList.contains('on'), txt: document.getElementById('toast').textContent})")
+        time.sleep(0.6)
+        n1 = len(ctx.pages)
+        check("#8925 열린 창이 10개일 때 11번째 클릭 — 새 창을 열지 않고 `새 창은 최대 10개까지 열 수 있습니다` 안내 토스트 · 창 수 그대로(11페이지)",
+              n1 == n0 and n1 == 11 and t11["on"] and "최대 10개" in t11["txt"] and "닫고" in t11["txt"], str((n0, n1, t11))[:260])
+        # ③ 하나 닫으면 그 슬롯이 다시 비어 다음 클릭이 그 슬롯을 재사용
+        pops[4].close()          # w5 닫기
+        time.sleep(1.0)
+        alive_closed = pg.evaluate("chartPopoutInfo()")
+        with pg.expect_popup(timeout=10000) as pi:
+            pg.click("#btnChartPopout")
+        pop_new = pi.value
+        pop_new.on("pageerror", lambda e: errs.append("popNew:" + str(e)))
+        pop_new.wait_for_load_state("domcontentloaded")
+        try:
+            pop_new.wait_for_function("typeof chartPopoutInfo === 'function' && chartPopoutInfo().slot > 0 && CH.data && CH.data.bars", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.7)
+        nw = pop_new.evaluate("({name: window.name, url: location.search, info: chartPopoutInfo()})")
+        pops[4] = pop_new
+        check("#8925 닫힌 창 슬롯 재사용 — w5 를 닫으면 슬롯 5 가 비고(열린 슬롯 9개 · free 5) 다음 `⧉ 새 창` 이 otaku_chart_w5(win=w5) 로 다시 열려 다시 10개",
+              5 not in alive_closed["alive"] and len(alive_closed["alive"]) == 9 and alive_closed["free"] == 5
+              and nw["name"] == "otaku_chart_w5" and nw["info"]["slot"] == 5 and "win=w5" in nw["url"]
+              and sorted(pg.evaluate("chartPopoutInfo().alive")) == list(range(1, 11)),
+              str((alive_closed, nw))[:300])
+        p1, p2, p3 = pops[0], pops[1], pops[2]
+        # ④ 종목 독립 — w1 에서 000660 을 열어도 메인·w2 는 005930 그대로
+        p1.evaluate("selectSymbol('000660')")
+        try:
+            p1.wait_for_function("CH.symbol==='000660' && CH.data && CH.data.code==='000660' && CH.data.bars && CH.data.bars.length>0", timeout=15000)
+        except Exception:
+            pass
+        time.sleep(0.8)
+        syms = {"main": pg.evaluate("CH.symbol"), "w1": p1.evaluate("CH.symbol"), "w2": p2.evaluate("CH.symbol"),
+                "w1_url": p1.evaluate("location.search"), "w2_url": p2.evaluate("location.search")}
+        check("#8927·#8928 종목 독립 — w1 에서 000660 으로 바꿔도 메인·w2 는 005930 그대로(전파 0) · w1 주소만 code=000660 으로 갱신 · w2 주소는 code=005930 유지",
+              syms["main"] == "005930" and syms["w2"] == "005930" and syms["w1"] == "000660"
+              and "code=000660" in syms["w1_url"] and "code=005930" in syms["w2_url"], str(syms)[:300])
+        # ⑤ 봉 주기 독립 — w1 에서 5분봉으로 바꿔도 메인·w2 는 D 그대로, 메인 localStorage 는 그대로
+        main_ls_before = pg.evaluate("localStorage.getItem('kisDashChTf')")
+        p1.evaluate("document.querySelector('#chTf button[data-tf=\"5m\"]').click()")
+        time.sleep(0.9)
+        tf = {"w1": p1.evaluate("CH.tf"), "main": pg.evaluate("CH.tf"), "w2": p2.evaluate("CH.tf"),
+              "mainLs": pg.evaluate("localStorage.getItem('kisDashChTf')"),
+              "w1ss": p1.evaluate("sessionStorage.getItem('kisDashChTf')"), "w2ss": p2.evaluate("sessionStorage.getItem('kisDashChTf')")}
+        p1.evaluate("document.querySelector('#chTf button[data-tf=\"D\"]').click()")
+        try:
+            p1.wait_for_function("CH.tf==='D' && CH.data && CH.data.bars && CH.data.bars.length>0", timeout=15000)
+        except Exception:
+            pass
+        time.sleep(0.6)
+        check("#8927·#8928 봉 주기 독립 — w1 에서 5분봉으로 바꿔도 메인·w2 는 D 그대로 · 메인 localStorage kisDashChTf 미변경 · w1 만 자기 sessionStorage(kisDashChTf=5m)에 저장",
+              tf["w1"] == "5m" and tf["main"] == "D" and tf["w2"] == "D" and tf["mainLs"] == main_ls_before
+              and tf["w1ss"] == "5m" and tf["w2ss"] != "5m", str(tf)[:300])
+        # ⑥ 지표 독립 — w1 에서 범례 체크를 꺼도 메인·w2 지표 설정·메인 저장값은 그대로
+        ind_ls_before = pg.evaluate("localStorage.getItem('kisDashChartInds')")
+        ind_before = {"main": pg.evaluate("(CH.inds||[]).map(x=>!!x.enabled)"), "w2": p2.evaluate("(CH.inds||[]).map(x=>!!x.enabled)")}
+        p1.evaluate("(() => { const c = document.querySelector('#indLegend [data-indchk]'); if (c) c.click(); })()")
+        time.sleep(0.7)
+        ind_after = {"w1": p1.evaluate("(CH.inds||[]).map(x=>!!x.enabled)"), "main": pg.evaluate("(CH.inds||[]).map(x=>!!x.enabled)"),
+                     "w2": p2.evaluate("(CH.inds||[]).map(x=>!!x.enabled)"), "mainLs": pg.evaluate("localStorage.getItem('kisDashChartInds')")}
+        check("#8927·#8928 지표 독립 — w1 에서 첫 지표 표시를 꺼도(legend 체크) 메인·w2 지표는 모두 켜짐 그대로 · 메인 localStorage kisDashChartInds 미변경",
+              ind_after["w1"][0] is False and all(ind_after["main"]) and all(ind_after["w2"])
+              and ind_after["main"] == ind_before["main"] and ind_after["w2"] == ind_before["w2"]
+              and ind_after["mainLs"] == ind_ls_before, str((ind_before, ind_after))[:320])
+        # ⑦ 수동 모드 독립 — w1 에서 계좌를 모의(live)로 바꿔도 메인·w2 는 dry 그대로
+        p1.evaluate("ChartOrderLines._applyAcct('live')")
+        time.sleep(0.9)
+        md = {"w1": p1.evaluate("mode"), "main": pg.evaluate("mode"), "w2": p2.evaluate("mode"),
+              "mainLs": pg.evaluate("localStorage.getItem('kisDashMode')"), "w1url": p1.evaluate("location.search")}
+        p1.evaluate("ChartOrderLines._applyAcct('dry')")
+        try:
+            p1.wait_for_function("mode === 'dry'", timeout=6000)
+        except Exception:
+            pass
+        time.sleep(0.4)
+        check("#8927·#8928 수동 모드 독립 — w1 에서 계좌를 모의(live)로 바꿔도 메인·w2 는 dry 그대로(메인 localStorage kisDashMode 가 live 로 바뀌지 않음) · w1 주소만 mode=live 로 갱신",
+              md["w1"] == "live" and md["main"] == "dry" and md["w2"] == "dry" and md["mainLs"] != "live" and "mode=live" in md["w1url"], str(md)[:300])
+        # ⑧ 주문선 초안 독립 — 같은 종목(005930)을 보는 w2 에서 만든 초안이 메인·w3 에 나타나지 않는다
+        p2.evaluate("ChartOrderLines._fillQuick(true); const s=document.getElementById('chartQuickSel_buy'); s.value='-1.0'; s.dispatchEvent(new Event('change', {bubbles:true}));")
+        time.sleep(1.0)
+        dr = {"w2": p2.evaluate("ChartOrderLines.drafts().length"), "main": pg.evaluate("ChartOrderLines.drafts().length"),
+              "w3": p3.evaluate("ChartOrderLines.drafts().length"), "mainLs": pg.evaluate("localStorage.getItem('kisDashOrderLineDrafts')"),
+              "w2ss": p2.evaluate("sessionStorage.getItem('kisDashOrderLineDrafts')")}
+        check("#8928 주문선 초안 독립 — 같은 종목(005930)을 보는 w2 에서 만든 초안 1개가 메인·w3 에 나타나지 않음(각 0개 · 메인 localStorage 비어 있음 · w2 sessionStorage 에만 저장)",
+              dr["w2"] == 1 and dr["main"] == 0 and dr["w3"] == 0 and not dr["mainLs"] and bool(dr["w2ss"]), str(dr)[:300])
+        # ⑨ 관심종목은 연동 — 메인에서 추가하면 모든 창 좌측 목록에, 팝업에서 삭제하면 모든 창에
+        code_new = "035420"
+        pg.evaluate("addSearchedSymbol({code:'035420', name:'네이버', market:'KOSPI', strategy:'swing'})")
+        time.sleep(1.5)
+        have = {"main": pg.evaluate(f"((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "w1": p1.evaluate(f"((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "w2": p2.evaluate(f"((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "w3": p3.evaluate(f"((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "w1rows": p1.evaluate(f"[...document.querySelectorAll('#leftList .lrow')].some(r=>r.dataset.code==='{code_new}')")}
+        p2.evaluate(f"""(() => {{ const row=[...document.querySelectorAll('#leftList .lrow')].find(r=>r.dataset.code==='{code_new}'); if(row){{ const bt=row.querySelector('button[data-del]'); if(bt) bt.click(); }} }})()""")
+        time.sleep(1.6)
+        gone = {"main": pg.evaluate(f"!((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "w1": p1.evaluate(f"!((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "w2": p2.evaluate(f"!((watchlist.symbols)||[]).some(s=>s.code==='{code_new}')"),
+                "mainRows": pg.evaluate(f"![...document.querySelectorAll('#leftList .lrow')].some(r=>r.dataset.code==='{code_new}')")}
+        check("#8929 관심종목만 연동 — 메인에서 035420 추가 → 새 창(w1·w2·w3) 좌측 관심종목 목록에 즉시 반영 · 팝업 w2 목록에서 삭제 → 메인·w1·w2 모두에서 즉시 사라짐",
+              all(have.values()) and all(gone.values()), str((have, gone))[:320])
+        # ⑩ 새로고침해도 각 창은 자기 상태 유지
+        p1.reload(wait_until="domcontentloaded")
+        try:
+            p1.wait_for_function("CH.data && CH.symbol==='000660' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.8)
+        rl = {"w1sym": p1.evaluate("CH.symbol"), "w1tf": p1.evaluate("CH.tf"), "info": p1.evaluate("chartPopoutInfo()"),
+              "main": pg.evaluate("CH.symbol"), "w2": p2.evaluate("CH.symbol")}
+        check("#8927·#8928 새 창 새로고침 — w1 은 자기 종목(000660)을 주소·기록으로 되찾고 슬롯(w1)도 그대로 · 메인(005930)·w2(005930) 영향 없음",
+              rl["w1sym"] == "000660" and rl["w1tf"] == "D" and rl["info"]["slot"] == 1 and rl["info"]["store"] == "session"
+              and rl["main"] == "005930" and rl["w2"] == "005930", str(rl)[:300])
+        check("#8924~#8929 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:240])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #8924~#8929 새 창 10개·독립 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        for _pg in pops:
+            try:
+                if _pg: _pg.close()
+            except Exception: pass
+        try:
+            if ctx: ctx.close()
+        except Exception: pass
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
+
+# ---------------------------------------------------------------- [25] #8941~#8942·#8945~#8946·#8947~#8949 차트 상단·관심종목 UI 3건
+def t25_ui_polish_8941_8949():
+    """#8941~#8942 익절·손절 드롭다운 글자 가운데 정렬 · #8945~#8946 거래대금 기준(억) 입력칸 4자리 폭 확장
+    · #8947~#8949 관심종목 기본 정렬(전일대비 상승률 내림차순 → 동률 시 대금 내림차순 → 값 없는 항목 맨 뒤)."""
+    print("\n[25] #8941~#8942·#8945~#8946·#8947~#8949 익절·손절 가운데 정렬 · 거래대금 기준 입력칸 확장 · 관심종목 기본 정렬(상승률↓·대금↓)")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    try:
+        import chart_order_lines as col
+        js = col.order_lines_js(); css = col.order_lines_css()
+    except Exception as e:  # noqa: BLE001
+        check("chart_order_lines 모듈 로드(#8941)", False, f"{type(e).__name__}: {e}")
+        return
+    check("#8941·#8942 정적 — `.colq-sel`(익절·손절 드롭다운) text-align:center + text-align-last:center · option 도 가운데",
+          ".colq-sel{flex:0 0 auto;height:26px;" in css and "text-align:center;text-align-last:center}" in css
+          and ".colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px;text-align:center}" in css, "")
+    check("#8945·#8946 정적 — 거래대금 기준 입력칸(ch-tr-line) 폭 58~60px 확장(행2 40px→58px) + 숫자 스피너 숨김",
+          ".ch-tr-line{width:58px;" in src and ".ch-checks .ch-tr-line{width:60px;" in src
+          and ".ch-row2 .ch-checks .ch-tr-line{width:58px;padding:1px 4px}" in src
+          and ".ch-tr-line::-webkit-inner-spin-button,.ch-tr-line::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}" in src, "")
+    check("#8947~#8949 정적 — 기본 정렬 스펙 TSORT_DEFAULT_SPECS(watchlist: 전일대비↓ → 대금↓) · tsortEffectiveSpec · 관심종목 렌더마다 tsortApplyKey('watchlist') · 사용자 정렬이 있으면 그 지정 우선",
+          'const TSORT_DEFAULT_SPECS = { watchlist: [{col: "2", dir: "desc"}, {col: "3", dir: "desc"}] };' in src
+          and "function tsortEffectiveSpec(key){" in src and "const spec = tsortEffectiveSpec(key);" in src
+          and 'tsortApplyKey("watchlist", false)' in src
+          and 'if (!tsortSpec(k).length) tsortApplyKey(k, false);' in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#8941)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#8941)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None; b = None; ctx = None; pop = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1440, "height": 900}, locale="ko-KR")
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("main:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0 && typeof ChartOrderLines !== 'undefined'", timeout=20000)
+        time.sleep(0.7)
+        # ① 익절·손절 드롭다운 텍스트 중앙 정렬
+        al = pg.evaluate(r"""(() => { const g = id => { const e = document.getElementById(id); if (!e) return null; const c = getComputedStyle(e); const r = e.getBoundingClientRect();
+            return {ta: c.textAlign, tl: c.textAlignLast, txt: (e.options[e.selectedIndex] || {}).textContent || '', w: Math.round(r.width)}; };
+            return {tp: g('chartQuickSel_tp'), sl: g('chartQuickSel_sl')}; })()""")
+        check("#8941·#8942 실화면 — 차트 상단 `익절`·`손절` 드롭다운이 글자 가운데 정렬(computed text-align:center · text-align-last:center · 익절/손절 표시)",
+              al["tp"] and al["sl"] and al["tp"]["ta"] == "center" and al["tp"]["tl"] == "center" and al["tp"]["txt"] == "익절"
+              and al["sl"]["ta"] == "center" and al["sl"]["tl"] == "center" and al["sl"]["txt"] == "손절", str(al)[:280])
+        # ② 거래대금 기준 입력칸 — 4자리(9999)가 잘림 없이 표시되고 차트 헤더 2줄이 넘치지 않는다
+        tr = pg.evaluate(r"""(() => { const inp = document.getElementById('chTrLine'); const r2 = document.querySelector('.ch-row2');
+            inp.value = '9999';
+            const cs = getComputedStyle(inp), r = inp.getBoundingClientRect();
+            const out = {w: Math.round(r.width), cw: inp.clientWidth, sw: inp.scrollWidth, fs: cs.fontSize, app: cs.appearance,
+                         row2cw: r2.clientWidth, row2sw: r2.scrollWidth, row2h: Math.round(r2.getBoundingClientRect().height),
+                         docOver: document.documentElement.scrollWidth > innerWidth + 1};
+            inp.value = '100'; inp.dispatchEvent(new Event('change'));
+            return out; })()""")
+        check("#8945·#8946 실화면(1440) — 거래대금 기준 입력칸 폭 58px(기존 40px) · `9999` 4자리가 잘리지 않고(scrollWidth ≤ clientWidth) · 헤더 2줄 가로 넘침 0 · 높이 유지",
+              tr["w"] >= 56 and tr["cw"] >= 44 and tr["sw"] <= tr["cw"] and tr["fs"] == "12px"
+              and tr["row2sw"] <= tr["row2cw"] and tr["row2h"] <= 28 and not tr["docOver"], str(tr)[:300])
+        # ③ 관심종목 기본 정렬 — 상승률 내림차순, 동률이면 대금 내림차순, 값 없는 항목 맨 뒤
+        sort_js = r"""(inject) => {
+          const oLQ = JSON.parse(JSON.stringify(LQ.data || {}));
+          const syms = ((watchlist && watchlist.symbols) || []).map(s => s.code).filter(c => /^[0-9A-Z]{6}$/.test(c)).slice(0, 6);
+          if (inject) {
+            LQ.data = {};
+            const set = (i, chg, tr) => { if (syms[i]) LQ.data[syms[i]] = (chg == null && tr == null) ? {} : {price: 10000, change_pct: chg, tr_value: tr}; };
+            set(0, 1.0, 100e8); set(1, 3.0, 50e8); set(2, 3.0, 500e8); set(3, -1.0, 999e8); set(4, null, null); set(5, 0.5, 1000e8);
+          }
+          renderLeft();
+          const order = [...document.querySelectorAll('#leftList .lrow')].map(e => e.dataset.code);
+          const idx = syms.map(c => order.indexOf(c));
+          const out = {syms: syms, ordered: idx.every(i => i >= 0) ? idx.slice().sort((a, b) => a - b).map(i => order[i]) : [],
+                       rows: order.length, allFirst: order.filter(c => syms.includes(c)).slice(0, 6)};
+          LQ.data = oLQ; renderLeft();
+          return out; }"""
+        s1 = pg.evaluate(sort_js, True)
+        want = [s1["syms"][2], s1["syms"][1], s1["syms"][0], s1["syms"][5], s1["syms"][3], s1["syms"][4]] if len(s1["syms"]) >= 6 else []
+        check("#8947~#8948 실화면 메인창 — 관심종목 기본 정렬: 상승률 내림차순(+3.0% 500억 → +3.0% 50억: 동률이면 대금 내림차순 → +1.0% → +0.5% → -1.0% → 값 없음 맨 뒤)",
+              len(s1["syms"]) >= 6 and s1["allFirst"] == want and s1["rows"] >= 6, str(s1)[:320])
+        # 사용자 정렬을 지정하면 그 지정이 우선하고, 해제하면 다시 기본 정렬로 돌아온다
+        ov = pg.evaluate(r"""(() => {
+          const oLQ = JSON.parse(JSON.stringify(LQ.data || {}));
+          const syms = ((watchlist && watchlist.symbols) || []).map(s => s.code).filter(c => /^[0-9A-Z]{6}$/.test(c)).slice(0, 6);
+          LQ.data = {};
+          const set = (i, chg, tr) => { if (syms[i]) LQ.data[syms[i]] = {price: 10000, change_pct: chg, tr_value: tr}; };
+          set(0, 1.0, 100e8); set(1, 3.0, 50e8); set(2, 3.0, 500e8); set(3, -1.0, 999e8); set(4, 0.2, 10e8); set(5, 0.5, 1000e8);
+          renderLeft();
+          TSORT.specs.watchlist = [{col: "2", dir: "asc"}]; tsortSave(); tsortApplyKey("watchlist");
+          const ascOrder = [...document.querySelectorAll('#leftList .lrow')].map(e => e.dataset.code).filter(c => syms.includes(c));
+          const ascWant = [syms[3], syms[4], syms[5], syms[0], syms[1], syms[2]];
+          tsortReset("watchlist");
+          const defOrder = [...document.querySelectorAll('#leftList .lrow')].map(e => e.dataset.code).filter(c => syms.includes(c));
+          const defWant = [syms[2], syms[1], syms[0], syms[5], syms[4], syms[3]];
+          LQ.data = oLQ; renderLeft();
+          return {ascOrder, ascWant, defOrder, defWant, specAfter: JSON.parse(JSON.stringify(TSORT.specs))}; })()""")
+        check("#8947~#8949 사용자 정렬 우선 — 머리글 정렬 지정(전일대비 오름차순) 중에는 그 순서대로 · 지정을 해제(tsortReset)하면 자연순이 아니라 관심종목 기본 정렬(상승률↓·대금↓)로 돌아온다",
+              ov["ascOrder"] == ov["ascWant"] and ov["defOrder"] == ov["defWant"] and ov["specAfter"].get("watchlist") == [], str(ov)[:340])
+        # ④ 새 창(팝업)도 같은 가운데 정렬·입력칸 폭·관심종목 기본 정렬
+        with pg.expect_popup(timeout=8000) as pi:
+            pg.click("#btnChartPopout")
+        pop = pi.value
+        pop.on("pageerror", lambda e: errs.append("pop:" + str(e)))
+        pop.wait_for_load_state("domcontentloaded")
+        try:
+            pop.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0 && typeof ChartOrderLines !== 'undefined'", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.8)
+        pal = pop.evaluate(r"""(() => { const g = id => { const e = document.getElementById(id); if (!e) return null; const c = getComputedStyle(e);
+            return {ta: c.textAlign, tl: c.textAlignLast}; };
+            const inp = document.getElementById('chTrLine'); inp.value = '9999';
+            const r2 = document.querySelector('.ch-row2');
+            const out = {tp: g('chartQuickSel_tp'), sl: g('chartQuickSel_sl'), w: Math.round(inp.getBoundingClientRect().width),
+                         cw: inp.clientWidth, sw: inp.scrollWidth, row2cw: r2.clientWidth, row2sw: r2.scrollWidth};
+            inp.value = '100'; inp.dispatchEvent(new Event('change')); return out; })()""")
+        ps = pop.evaluate(sort_js, True)
+        check("#8941·#8945·#8947 새 창(팝업)에서도 동일 — 익절·손절 가운데 정렬 · 거래대금 기준 입력칸 58px 에 9999 잘림 없음 · 관심종목 기본 정렬(상승률↓·대금↓ · 값 없음 맨 뒤)",
+              pal["tp"] and pal["sl"] and pal["tp"]["ta"] == "center" and pal["tp"]["tl"] == "center"
+              and pal["sl"]["ta"] == "center" and pal["sl"]["tl"] == "center"
+              and pal["w"] >= 56 and pal["cw"] >= 44 and pal["sw"] <= pal["cw"] and pal["row2sw"] <= pal["row2cw"]
+              and ps["allFirst"] == want, str((pal, ps))[:360])
+        check("#8941~#8949 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:220])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #8941~#8949 상단·관심종목 UI 3건 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pop: pop.close()
+        except Exception: pass
+        try:
+            if ctx: ctx.close()
+        except Exception: pass
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
+
+# ---------------------------------------------------------------- [26] #8958~#8962·#8964·#8972 상단 패널 헤더 1줄 고정 · 새 창 가로 축소 제한
+def t26_header_nowrap_8958_8964_8972():
+    """#8958~#8962 상단 헤더(잔고·수익률 제목+시간·일·주·월·년 · 가운데 탭 줄 · 분석 로그 탭+전체▼) 1줄 고정
+    · #8964 새 창은 연 폭 아래로 줄어들지 않는다(resizeTo + CSS min-width + 가로 스크롤) · #8972 가운데 탭·기간 버튼 항상 한 줄."""
+    print("\n[26] #8958~#8962·#8964·#8972 상단 패널 헤더 1줄 고정 · 새 창 가로 축소 제한 · 가운데 탭 줄 한 줄")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#8958~#8962·#8972 정적 — 상단 4패널 헤더(.col-left/.ret-head/.mid-tables/.log-panel)·log-filters flex-wrap:nowrap!important + white-space:nowrap · 하위 탭(subtabs)까지 nowrap · 최소 폭(ret 256·mid-tables 632·mid-row minmax) · #page-main 가로 스크롤+hts-grid min-width(1496/1466)",
+          ".col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head,.log-panel>.log-filters{flex-wrap:nowrap!important;white-space:nowrap;row-gap:0}" in src
+          and ".ret-panel>.ret-head .subtabs,.mid-tables>.panel-head .subtabs,.log-panel>.panel-head .subtabs,.log-panel>.log-filters .subtabs{flex-wrap:nowrap!important;white-space:nowrap}" in src
+          and "body:not(.chart-popout) main{overflow-x:auto;overflow-y:hidden}" in src
+          and "body:not(.chart-popout) #page-main>.hts-grid{min-width:1496px}" in src
+          and "body:not(.chart-popout) #page-main>.hts-grid{min-width:1466px}" in src
+          and ".ret-panel{min-width:256px}" in src and ".mid-tables{min-width:640px}" in src
+          and ".mid-row{grid-template-columns:minmax(256px,.86fr) minmax(640px,1.14fr)!important}" in src, "")
+    check("#8964 정적 — 팝아웃 최소 폭 POPOUT_MIN_W(주소 pw) · resize 때 innerWidth<최소폭이면 window.resizeTo 로 되돌림 · CSS min-width(var(--popout-min-w,900px)) + #page-main 가로 스크롤",
+          "const POPOUT_MIN_W = (() => {" in src and 'q.set("pw"' in src
+          and "function initPopoutMinWidthGuard(){" in src and "window.resizeTo(POPOUT_MIN_W, oh)" in src
+          and 'window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(enforce, 60); });' in src
+          and "body.chart-popout .hts-grid{min-width:var(--popout-min-w,900px)!important}" in src
+          and "body.chart-popout main{overflow-x:auto!important;overflow-y:hidden!important}" in src
+          and "initPopoutMinWidthGuard();" in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#8958)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#8958)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None; b = None; ctx = None; pop = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1600, "height": 1000}, locale="ko-KR")
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("main:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.7)
+        M = r"""(() => {
+            const H = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().height) : null; };
+            const uniqTop = s => [...new Set([...document.querySelectorAll(s)].filter(e => { const c = getComputedStyle(e), r = e.getBoundingClientRect(); return c.display !== 'none' && c.visibility !== 'hidden' && r.width > 0 && r.height > 0; }).map(e => Math.round(e.getBoundingClientRect().top)) )];
+            const spreadTop = s => { const t = uniqTop(s); return t.length ? Math.max(...t) - Math.min(...t) : null; };
+            const T = s => { const e = document.querySelector(s); return e ? Math.round(e.getBoundingClientRect().top) : null; };
+            const pm = document.querySelector('main'), grid = document.querySelector('.hts-grid');
+            const r2 = document.querySelector('.ch-row2');
+            return {vw: innerWidth, retHeadH: H('.ret-head'), h2T: T('.ret-head h2'), rpT: T('#retPeriods'), rpBtnT: uniqTop('#retPeriods button'),
+                    midHeadH: H('.mid-tables > .panel-head'), midTabsH: H('#midTabs'), midN: document.querySelectorAll('#midTabs button').length,
+                    midBtnT: uniqTop('#midTabs button'), midKidSpread: spreadTop('.mid-tables > .panel-head > *'),
+                    logHeadH: H('.log-panel > .panel-head'), logTabsH: H('#logTabs'), logTabsBtnT: uniqTop('#logTabs button'),
+                    logModeT: T('#logModeTabs'), logFilterT: T('.log-filters'), logFilterH: H('.log-filters'),
+                    leftHeadH: H('.col-left > .panel-head'),
+                    pmSw: pm.scrollWidth, pmCw: pm.clientWidth, gridW: Math.round(grid.getBoundingClientRect().width),
+                    gridMinW: getComputedStyle(grid).minWidth, pmOvx: getComputedStyle(pm).overflowX,
+                    docOver: document.documentElement.scrollWidth > innerWidth + 1, row2Over: r2.scrollWidth > r2.clientWidth + 1};
+        })()"""
+        # ① 1600px — 넓은 폭: 네 헤더 모두 한 줄
+        w1600 = pg.evaluate(M)
+        check("#8958~#8962·#8972 1600px — 잔고·수익률(제목+시간·일·주·월·년) 한 줄(헤더 높이 ≤46 · 기간 버튼 top=제목 top) · 가운데 탭 6개 한 줄(높이 ≤34 · 버튼 top 모두 같음) · 분석 로그 탭 한 줄 · 가로 넘침 0",
+              w1600["retHeadH"] <= 46 and w1600["h2T"] == w1600["rpT"] and len(w1600["rpBtnT"]) == 1
+              and w1600["midHeadH"] <= 46 and w1600["midTabsH"] <= 34 and w1600["midN"] >= 5 and len(w1600["midBtnT"]) == 1
+              and w1600["midKidSpread"] is not None and w1600["midKidSpread"] <= 3
+              and w1600["logHeadH"] <= 46 and w1600["logTabsH"] <= 30 and len(w1600["logTabsBtnT"]) == 1 and w1600["logFilterH"] <= 34
+              and w1600["leftHeadH"] <= 46 and not w1600["docOver"], str(w1600)[:420])
+        # ② 1200px — 좁은 폭: 그래도 2~3줄로 꺾이지 않고 한 줄 유지, 대신 페이지가 가로 스크롤
+        pg.set_viewport_size({"width": 1200, "height": 1000}); time.sleep(1.1)
+        w1200 = pg.evaluate(M)
+        check("#8958~#8962·#8972·#8964 1200px — 헤더가 꺾이지 않고 모두 한 줄 유지(잔고·수익률 기간 줄·가운데 탭 6개·로그 탭) · 패널은 최소 폭(hts-grid 1466px)에서 멈추고 #page-main 이 가로 스크롤(overflow-x:auto · scrollWidth>clientWidth) · 문서 가로 넘침 0",
+              w1200["retHeadH"] <= 46 and w1200["h2T"] == w1200["rpT"] and len(w1200["rpBtnT"]) == 1
+              and w1200["midTabsH"] <= 34 and len(w1200["midBtnT"]) == 1 and w1200["midKidSpread"] is not None and w1200["midKidSpread"] <= 3
+              and w1200["logTabsH"] <= 30 and len(w1200["logTabsBtnT"]) == 1 and w1200["logFilterH"] <= 34
+              and w1200["leftHeadH"] <= 46
+              and w1200["gridW"] >= 1466 and w1200["pmOvx"] == "auto" and w1200["pmSw"] > w1200["pmCw"] and not w1200["docOver"],
+              str(w1200)[:420])
+        # ③ 1440px — 중간 폭도 한 줄(기존 1440 실화면 회귀 확인)
+        pg.set_viewport_size({"width": 1440, "height": 1000}); time.sleep(1.1)
+        w1440 = pg.evaluate(M)
+        check("#8958~#8962·#8972 1440px — 상단 패널 헤더 4곳 모두 한 줄(잔고·수익률 기간 줄·가운데 탭 6개·로그 탭) · 가운데 탭 높이 ≤34 · #page-main 가로 스크롤 · 문서 가로 넘침 0",
+              w1440["retHeadH"] <= 46 and w1440["h2T"] == w1440["rpT"] and w1440["midTabsH"] <= 34
+              and len(w1440["midBtnT"]) == 1 and w1440["midKidSpread"] is not None and w1440["midKidSpread"] <= 3 and w1440["logTabsH"] <= 30
+              and w1440["gridW"] >= 1496 and w1440["pmSw"] > w1440["pmCw"] and not w1440["docOver"], str(w1440)[:400])
+        # ④ 1000px — 1열 스택(≤1100): 각 패널이 전체 폭이라 한 줄 유지
+        pg.set_viewport_size({"width": 1000, "height": 1000}); time.sleep(1.1)
+        w1000 = pg.evaluate(M)
+        check("#8958~#8962·#8972 1000px(1열 스택) — 잔고·수익률 기간 줄·가운데 탭 6개·로그 탭 모두 한 줄 유지 · 문서 가로 넘침 0",
+              w1000["retHeadH"] <= 46 and w1000["h2T"] == w1000["rpT"]
+              and w1000["midTabsH"] <= 34 and len(w1000["midBtnT"]) == 1
+              and w1000["logTabsH"] <= 30 and not w1000["docOver"], str(w1000)[:400])
+        # ⑤ #8964 새 창 — 연 폭(pw) 아래로 줄어들지 않는다
+        pg.set_viewport_size({"width": 1600, "height": 1000}); time.sleep(0.8)
+        with pg.expect_popup(timeout=8000) as pi:
+            pg.click("#btnChartPopout")
+        pop = pi.value
+        pop.on("pageerror", lambda e: errs.append("pop:" + str(e)))
+        pop.wait_for_load_state("domcontentloaded")
+        try:
+            pop.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0 && typeof chartPopoutInfo === 'function'", timeout=20000)
+        except Exception:
+            pass
+        time.sleep(0.8)
+        rw = pop.evaluate(r"""(() => {
+            const info = chartPopoutInfo(); const pm = document.querySelector('main'), g = document.querySelector('.hts-grid');
+            return {url: location.search, minWidth: info.minWidth, cssMin: getComputedStyle(g).minWidth, gridW: Math.round(g.getBoundingClientRect().width),
+                    pmOvx: getComputedStyle(pm).overflowX, varW: getComputedStyle(document.body).getPropertyValue('--popout-min-w').trim()};
+        })()""")
+        check("#8964 새 창 열기 — 주소에 연 폭(pw=…) · chartPopoutInfo().minWidth = pw(≥900) · CSS --popout-min-w·hts-grid min-width 가 그 값 · #page-main 가로 스크롤 준비",
+              ("pw=" + str(rw["minWidth"])) in rw["url"] and rw["minWidth"] >= 900
+              and rw["cssMin"] == f"{rw['minWidth']}px" and rw["varW"] == f"{rw['minWidth']}px"
+              and rw["gridW"] >= rw["minWidth"] and rw["pmOvx"] == "auto", str(rw)[:340])
+        gd = pop.evaluate(r"""(() => new Promise(res => {
+            const origDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+            const origResize = window.resizeTo; const calls = [];
+            window.resizeTo = function(w, h){ calls.push([w, h]); };
+            try { Object.defineProperty(window, 'innerWidth', {value: 500, configurable: true, writable: true}); } catch(e){ return res({err: String(e)}); }
+            window.dispatchEvent(new Event('resize'));
+            setTimeout(() => {
+                try { if (origDesc) Object.defineProperty(window, 'innerWidth', origDesc); } catch(e){}
+                window.resizeTo = origResize;
+                res({calls, minWidth: chartPopoutInfo().minWidth});
+            }, 220);
+        }))()""")
+        check("#8964 새 창 resize 가드 — 창 폭이 innerWidth(500) < 연 폭이 되면 resize 이벤트 뒤 window.resizeTo(최소폭, 높이)로 되돌림",
+              gd.get("calls") and gd["calls"][0][0] == gd["minWidth"] and gd["calls"][0][1] >= 200, str(gd)[:260])
+        pop.set_viewport_size({"width": 700, "height": 800}); time.sleep(0.9)
+        rn = pop.evaluate(r"""(() => { const pm = document.querySelector('main'), g = document.querySelector('.hts-grid');
+            const h = document.querySelector('.col-left > .panel-head');
+            const kidsTop = [...new Set([...h.children].filter(k => getComputedStyle(k).display !== 'none').map(k => Math.round(k.getBoundingClientRect().top)))];
+            return {vw: innerWidth, gridW: Math.round(g.getBoundingClientRect().width), minWidth: chartPopoutInfo().minWidth, pmSw: pm.scrollWidth, pmCw: pm.clientWidth,
+                    headH: Math.round(h.getBoundingClientRect().height), kidsTop, docOver: document.documentElement.scrollWidth > innerWidth + 1}; })()""")
+        check("#8964 새 창을 700px 로 찌그러뜨려도(브라우저 창 제어가 막힌 경우) 레이아웃은 연 폭(≥900)을 유지하고 #page-main 가로 스크롤로 보인다 · 좌측 헤더 한 줄 · 문서 넘침 0",
+              rn["gridW"] >= rn["minWidth"] and rn["pmSw"] > rn["pmCw"] and rn["headH"] <= 46 and len(rn["kidsTop"]) == 1 and not rn["docOver"], str(rn)[:300])
+        check("#8958~#8964·#8972 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:220])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #8958~#8972 헤더 1줄·새 창 최소 폭 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pop: pop.close()
+        except Exception: pass
+        try:
+            if ctx: ctx.close()
+        except Exception: pass
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
+
+# ---------------------------------------------------------------- [27] #8973 시간·일·주·월·년 클릭 시 가운데 탭 X좌표 이동 0px
+def t27_period_click_tab_x_8973():
+    """#8973 대표 '시간 일 주 월 년을 클릭하면 우측 빨간테두리 안 탭들이 움직이는 이유' — 기간 버튼을 눌러도
+    가운데 표 탭(당일 종목별/보유종목/종목별 실현손익/체결내역/미체결내역/내 주문)이 옆으로 흔들리지 않는다."""
+    print("\n[27] #8973 시간→일→주→월→년 전환 시 가운데 표 탭 X좌표·폭 이동 0px (탭 폭 고정)")
+    src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    check("#8973 정적 — #midTabs 이름이 바뀌는 첫 탭만 폭 고정(88px · padding 4px · 가운데 정렬 · overflow:hidden) · 나머지 탭은 내용 폭(개수 .cnt min-width 26px 고정) · 탭 줄 inline-flex nowrap · 그리드 열 minmax(256px,.86fr) minmax(640px,1.14fr) 고정 · .mid-tables min-width 640px",
+          "#midTabs{display:inline-flex;flex-wrap:nowrap!important;white-space:nowrap;flex:0 0 auto;min-width:0}" in src
+          and "#midTabs button:nth-child(1){width:88px;overflow:hidden}" in src
+          and "#midTabs button{flex:0 0 auto;box-sizing:border-box;padding-left:4px!important;padding-right:4px!important;justify-content:center;text-align:center}" in src
+          and "#midTabs button .cnt{font-variant-numeric:tabular-nums;display:inline-block;min-width:26px;text-align:right" in src
+          and ".mid-tables{min-width:640px}" in src
+          and ".mid-row{grid-template-columns:minmax(256px,.86fr) minmax(640px,1.14fr)!important}" in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#8973)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#8973)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None; b = None; ctx = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1920, "height": 1080}, locale="ko-KR")
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("main:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("selectSymbol('005930')")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0", timeout=20000)
+        time.sleep(0.6)
+        M = r"""(() => {
+            const btns = [...document.querySelectorAll('#midTabs button')].map(b => { const r = b.getBoundingClientRect();
+                return {l: Math.round(r.left * 10) / 10, w: Math.round(r.width * 10) / 10, clip: b.scrollWidth > b.clientWidth + 1,
+                        h: Math.round(r.height), t: b.innerText.trim().replace(/\s+/g, ' ')}; });
+            const rp = [...document.querySelectorAll('#retPeriods button')].map(b => Math.round(b.getBoundingClientRect().left * 10) / 10);
+            const mt = document.getElementById('midTabs').getBoundingClientRect();
+            const pnl = document.querySelector('.mid-tables').getBoundingClientRect();
+            const tabName = (document.getElementById('retTabName') || {}).textContent || '';
+            return {tabsL: Math.round(mt.left * 10) / 10, tabsW: Math.round(mt.width * 10) / 10, panelL: Math.round(pnl.left * 10) / 10,
+                    btns, rp, tabName, cols: getComputedStyle(document.querySelector('.mid-row')).gridTemplateColumns};
+        })()"""
+        ok_all = True; detail = {}
+        for vw in (1920, 1440):
+            pg.set_viewport_size({"width": vw, "height": 1000}); time.sleep(1.0)
+            pg.evaluate("document.querySelector('#retPeriods button[data-rp=\"daily\"]').click()"); time.sleep(0.8)
+            base_m = pg.evaluate(M)
+            max_dx = 0; max_dw = 0; clipped = False; tall = False; tabs_l_moved = 0; rp_moved = 0; names = {}
+            for rp in ("hourly", "daily", "weekly", "monthly", "yearly", "daily"):
+                pg.evaluate(f"document.querySelector('#retPeriods button[data-rp=\"{rp}\"]').click()")
+                time.sleep(0.8)
+                d = pg.evaluate(M)
+                names[rp + "_" + str(len(names))] = d["tabName"]
+                for a, b0 in zip(d["btns"], base_m["btns"]):
+                    max_dx = max(max_dx, abs(a["l"] - b0["l"]))
+                    max_dw = max(max_dw, abs(a["w"] - b0["w"]))
+                    clipped = clipped or a["clip"]
+                    tall = tall or (a["h"] > 34)
+                tabs_l_moved = max(tabs_l_moved, abs(d["tabsL"] - base_m["tabsL"]))
+                rp_moved = max(rp_moved, max(abs(x - y) for x, y in zip(d["rp"], base_m["rp"])))
+            ok = (max_dx == 0 and max_dw == 0 and tabs_l_moved == 0 and rp_moved == 0 and not clipped and not tall
+                  and len(base_m["btns"]) == 6 and len(base_m["rp"]) == 5)
+            detail[vw] = {"maxDx": max_dx, "maxDw": max_dw, "tabsLMove": tabs_l_moved, "rpMove": rp_moved, "clip": clipped, "tall": tall,
+                          "tabsL": base_m["tabsL"], "tabsW": base_m["tabsW"], "cols": base_m["cols"], "names": list(names.values())[:6]}
+            ok_all = ok_all and ok
+        check("#8973 실화면 1920·1440 — 시간→일→주→월→년을 차례로 눌러도 가운데 탭 6개 각각의 X좌표·폭 이동 0px · 탭 줄 왼쪽 좌표 이동 0px · 시간/일/주/월/년 버튼 좌표 이동 0px · 탭 이름이 당일 종목별↔일자별↔주별↔월별↔연도별로 바뀌어도 글자 잘림 0 · 높이 ≤34",
+              ok_all, str(detail)[:520])
+        check("#8973 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:220])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #8973 기간 전환 탭 흔들림 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if ctx: ctx.close()
+        except Exception: pass
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -11540,6 +12212,10 @@ def main():
     t21_tpsl_avg_basis_5571()
     t22_chart_popout_5579()
     t23_chart_expand_multipop_5934()
+    t24_chart_popout_multi10_8924()
+    t25_ui_polish_8941_8949()
+    t26_header_nowrap_8958_8964_8972()
+    t27_period_click_tab_x_8973()
     t21_p0_orderlines_5700()
     t22_orderlines_symbol_switch_ref_5781()
     t23_zero_holding_draft_cleanup_5922()

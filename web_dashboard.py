@@ -11732,7 +11732,9 @@ table th, th{position:sticky;top:0;z-index:2;background:#12161b}
 .ch-tf-min{padding:1px 4px;font-size:11px;border-radius:3px;background:#0f1318;border:1px solid var(--line2);color:#dde2e8}
 .ch-row .ch-search{margin-left:auto}
 .ch-row .ch-search input{width:150px}
-.ch-tr-line{width:52px;padding:1px 4px;font-size:11px;text-align:right}
+/* #8945·#8946 거래대금 기준(억) 입력칸 — 4자리 숫자(1000·9999)도 잘리지 않게 폭 확장 · 숫자 스피너 숨겨 글자 자리 확보 */
+.ch-tr-line{width:58px;padding:1px 4px;font-size:11px;text-align:right;-webkit-appearance:textfield;-moz-appearance:textfield}
+.ch-tr-line::-webkit-inner-spin-button,.ch-tr-line::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 /* 15번: 후보종목 슬라이드 창 — 관심종목 박스 오른쪽 옆에 붙어 오른쪽으로 펼쳐진다 (화면 오른쪽 끝 고정 아님) */
 .cand-panel{position:fixed;left:0;top:0;width:0;height:0;z-index:40;background:#12171d;border:1px solid var(--line2);border-left:0;border-radius:0 6px 6px 0;box-shadow:6px 0 20px rgba(0,0,0,.4);overflow:hidden;visibility:hidden;pointer-events:none;transition:width .22s ease,visibility 0s linear .22s}
 .cand-panel.open{width:var(--cand-w,300px);visibility:visible;pointer-events:auto;transition:width .22s ease,visibility 0s}
@@ -12561,7 +12563,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-checks{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:2px;white-space:nowrap;flex:0 0 auto;padding-left:8px;margin-left:2px;border-left:1px solid var(--line2)}
 .ch-checks label{display:inline-flex;align-items:center;gap:3px;cursor:pointer;user-select:none;white-space:nowrap;font-size:12px;color:var(--muted)}
 .ch-checks input[type=checkbox]{accent-color:var(--accent);cursor:pointer;margin:0;width:12px;height:12px}
-.ch-checks .ch-tr-line{width:52px;padding:1px 5px;font-size:12px;text-align:right}
+.ch-checks .ch-tr-line{width:60px;padding:1px 5px;font-size:12px;text-align:right}
 .ch-checks .seg.mini button{padding:2px 7px;font-size:12px;min-height:22px}
 /* #3933·#3927: [진입가·평단·손절·거래대금 기준·하단] 줄을 차트 헤더 2줄([전체 봉] 오른쪽)로 이동 — 한 줄 유지·가로 넘침 0 */
 .ch-row2 .chctrl{flex:1 1 auto;min-width:0}
@@ -12570,11 +12572,11 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 .ch-row2 .ch-checks{flex:0 0 auto;margin-left:4px;padding-left:6px;gap:2px 4px}
 .ch-row2 .ch-checks label{gap:2px}
 .ch-row2 .ch-checks input[type=checkbox]{width:11px;height:11px}
-.ch-row2 .ch-checks .ch-tr-line{width:40px;padding:1px 3px}
+.ch-row2 .ch-checks .ch-tr-line{width:58px;padding:1px 4px}
 .ch-row2 .ch-checks .seg.mini button{padding:1px 5px;min-height:20px}
 @media (max-width:1500px){.ch-row2 .chctrl .btn.xs{padding:2px 4px}}
 @media (max-width:640px){.ch-row2 .ch-checks{margin-left:0;padding-left:0;border-left:0;gap:2px 6px}
-  .ch-row2 .ch-checks .ch-tr-line{width:52px}
+  .ch-row2 .ch-checks .ch-tr-line{width:58px}
   .ch-row2 .ch-checks .seg.mini button{padding:2px 7px;min-height:22px}}
 /* #3933: 차트 헤더 현재가 출처 배지 — 실시간 / 애프터 마감 / 정규장 마감 / 차트 종가 */
 .chart-head .px-src{display:inline-flex;align-items:center;padding:0 5px;border-radius:3px;font-size:12px;line-height:18px;border:1px solid var(--line2);color:var(--muted);background:#0f1318;white-space:nowrap;flex:0 0 auto}
@@ -16018,6 +16020,36 @@ table.dt th.th-sell .ts-short{display:none}
 .ce-chart-hover .ce-cond-head{display:flex;align-items:baseline;gap:4px;flex-wrap:wrap}
 .ce-chart-hover .ce-cond-it{display:block;padding-left:12px;margin-left:0;white-space:normal;word-break:break-word;line-height:1.45}
 </style>
+<style id="headerNowrap8958Css">
+/* #8958~#8962 상단 패널 헤더 1줄 고정 — 창을 좁혀도 ① 잔고·수익률(제목+시간·일·주·월·년) ② 가운데 표 탭/필터
+   ③ 분석 로그(전체·체결·조건·시스템 + 전체▼) 헤더가 2~3줄로 꺾이지 않는다(대표님: "두줄로 늘어나기 전까지만 폭이 줄어들게").
+   패널은 헤더 한 줄이 들어가는 최소 폭까지만 줄어들고, 그보다 좁은 창에서는 페이지(#page-main)가 가로로 스크롤된다. */
+.col-left>.panel-head,.ret-panel>.ret-head,.mid-tables>.panel-head,.log-panel>.panel-head,.log-panel>.log-filters{flex-wrap:nowrap!important;white-space:nowrap;row-gap:0}
+.col-left>.panel-head>*,.ret-panel>.ret-head>*,.mid-tables>.panel-head>*,.log-panel>.panel-head>*,.log-panel>.log-filters>*{flex-shrink:0}
+.col-left>.panel-head>.grow,.ret-panel>.ret-head>.grow,.mid-tables>.panel-head>.grow,.log-panel>.panel-head>.grow,.log-panel>.log-filters>.grow{flex:1 1 0;min-width:0;flex-shrink:1}
+.ret-panel>.ret-head .subtabs,.mid-tables>.panel-head .subtabs,.log-panel>.panel-head .subtabs,.log-panel>.log-filters .subtabs{flex-wrap:nowrap!important;white-space:nowrap}
+.ret-panel>.ret-head .subtabs button,.mid-tables>.panel-head .subtabs button,.log-panel>.panel-head .subtabs button{white-space:nowrap}
+@media (min-width:1101px){
+  body:not(.chart-popout) main{overflow-x:auto;overflow-y:hidden}
+  body:not(.chart-popout) #page-main>.hts-grid{min-width:1496px}
+  .ret-panel{min-width:256px}
+  .mid-tables{min-width:640px}
+  .mid-row{grid-template-columns:minmax(256px,.86fr) minmax(640px,1.14fr)!important}
+}
+@media (min-width:1101px) and (max-width:1280px){
+  body:not(.chart-popout) #page-main>.hts-grid{min-width:1466px}
+}
+/* #8973 시간·일·주·월·년을 눌러도 가운데 표 탭들이 옆으로 흔들리지 않게 — 이름이 바뀌는 첫 탭(당일 종목별↔일자별↔주별↔월별↔연도별)만 폭을 고정하고,
+   나머지 탭은 내용 폭 그대로 둔다(개수 칸 .cnt 는 min-width 26px·99+ 상한이라 개수가 바뀌어도 폭이 변하지 않는다 → 모든 탭 X 좌표 이동 0px · 글자 잘림 없음) */
+#midTabs{display:inline-flex;flex-wrap:nowrap!important;white-space:nowrap;flex:0 0 auto;min-width:0}
+#midTabs button{flex:0 0 auto;box-sizing:border-box;padding-left:4px!important;padding-right:4px!important;justify-content:center;text-align:center}
+#midTabs button:nth-child(1){width:88px;overflow:hidden}
+/* #8964 새 창은 연 폭(pw, 기본 900px) 아래로 줄어들지 않는다 — 창 리사이즈가 막혀도 레이아웃은 최소 폭을 지키고 가로 스크롤로 본다 */
+body.chart-popout{--popout-min-w:900px}
+body.chart-popout main{overflow-x:auto!important;overflow-y:hidden!important}
+body.chart-popout .hts-grid{min-width:var(--popout-min-w,900px)!important}
+body.chart-popout .chart-head,body.chart-popout .col-left>.panel-head,body.chart-popout .ch-row2,body.chart-popout .ch-row2 .ch-checks{flex-wrap:nowrap!important;white-space:nowrap}
+</style>
 
 <script>
 "use strict";
@@ -16088,7 +16120,49 @@ const GEAR_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const CHART_POPOUT = (() => { try { return new URLSearchParams(location.search).get("popout") === "chart"; } catch(e){ return false; } })();
 const CHART_POPOUT_PARAMS = (() => { try { const q = new URLSearchParams(location.search); return {code: String(q.get("code") || "").toUpperCase(), tf: String(q.get("tf") || ""), mode: String(q.get("mode") || "").toLowerCase()}; } catch(e){ return {code: "", tf: "", mode: ""}; } })();
 if (CHART_POPOUT) { try { document.body.classList.add("chart-popout"); } catch(e){} }
-let mode = localStorage.getItem("kisDashMode") || "dry";
+/* ================= #8924·#8925·#8927~#8929 차트 새 창(최대 10개) · 창별 독립 상태 · 관심종목만 연동 =================
+   · 새 창(팝아웃)마다 고유 슬롯(otaku_chart_w1 ~ otaku_chart_w10)과 창 ID(주소 win=wN)를 준다 — 같은 종목이어도
+     닫힌 슬롯을 골라 새 창을 최대 10개까지 따로따로 띄운다. 열린 창은 localStorage 슬롯표에 스스로 적고 닫히면
+     (pagehide) 지운다 → 닫힌 슬롯은 다시 쓰인다. 살아 있는 창이 10개일 때만 최대 10개 안내 토스트.
+   · 메인창 상태는 localStorage, 팝업창 상태는 창마다 따로인 sessionStorage(WIN_STORE)에 보관한다 →
+     종목·봉 주기·지표·차트 설정·수동 모드·주문선 초안이 메인↔팝업·팝업↔팝업으로 연동되지 않고 새로고침해도 유지된다.
+   · 관심종목만 서버(/api/watchlist)와 BroadcastChannel(chartSyncBroadcast("watchlist"))로 모든 창에 실시간 연동한다. */
+const POPOUT_MAX = 10;
+const POPOUT_WIN_NAME_PREFIX = "otaku_chart_";
+const POPOUT_SLOTS_KEY = "kisDashPopoutSlots";
+const POPOUT_SLOT_MAX_AGE_MS = 24 * 3600 * 1000;
+const WIN_ID = (() => {
+  try {
+    if (!CHART_POPOUT) return "main";
+    const q = new URLSearchParams(location.search);
+    const w = String(q.get("win") || "").trim();
+    return /^w([1-9]|10)$/.test(w) ? w : ("wx" + Math.random().toString(36).slice(2, 8));
+  } catch(e){ return (typeof CHART_POPOUT !== "undefined" && CHART_POPOUT) ? "wx" : "main"; }
+})();
+const WIN_SLOT = (/^w\d+$/.test(WIN_ID) ? Number(WIN_ID.slice(1)) : 0);
+/* #8964 새 창(팝아웃) 최소 가로 폭 — 열었을 때의 폭(pw 파라미터) 아래로는 줄어들지 않는다.
+   resize 때 브라우저 창을 resizeTo 로 되돌리고, 창 제어가 막힌 환경에서도 CSS min-width + 가로 스크롤로 레이아웃을 지킨다. */
+const POPOUT_MIN_W = (() => {
+  try {
+    if (!CHART_POPOUT) return 0;
+    const v = parseInt(new URLSearchParams(location.search).get("pw") || "", 10);
+    if (isFinite(v) && v >= 480 && v <= 4000) return v;
+  } catch(e){}
+  return (typeof CHART_POPOUT !== "undefined" && CHART_POPOUT) ? 900 : 0;
+})();
+const WIN_STORE = (() => {
+  const isPop = (typeof CHART_POPOUT !== "undefined") && !!CHART_POPOUT;
+  let st = null;
+  try { st = isPop ? window.sessionStorage : window.localStorage; } catch(e){ st = null; }
+  return {
+    isPopout: isPop,
+    backend: isPop ? "session" : "local",
+    getItem(k){ try { return st ? st.getItem(k) : null; } catch(e){ return null; } },
+    setItem(k, v){ try { if (st) st.setItem(k, String(v)); } catch(e){} },
+    removeItem(k){ try { if (st) st.removeItem(k); } catch(e){} }
+  };
+})();
+let mode = WIN_STORE.getItem("kisDashMode") || "dry";
 let uiCompare = false;      // v2.0.4: 상단 [비교] 탭 — 가상·모의·실전 비교 화면 표시 중
 if (!MODES[mode]) mode = "dry";
 if (mode === "real") mode = "dry";      // 실전은 새로 열 때마다 확인 팝업을 다시 거쳐야 들어간다
@@ -16152,7 +16226,8 @@ function updateModeBadge(){
 function setMode(next){
   if (!MODES[next]) next = "dry";
   mode = next;
-  localStorage.setItem("kisDashMode", mode);
+  WIN_STORE.setItem("kisDashMode", mode);
+  try { chartPopoutSyncUrl(CH.symbol, CH.tf); } catch(e){}   /* #8928 팝업창은 자기 봉 주기·모드를 자기 주소에만 남긴다 */
   updateModeBadge();
   /* #4242·#4243: 화면 실행 구분이 바뀌면 차트 위 빠른주문 줄의 수동 계좌 드롭다운(#chartQuickAcct)도 즉시 따라간다 */
   try { if (window.ChartOrderLines && ChartOrderLines.syncAcct) ChartOrderLines.syncAcct(); } catch(e){}
@@ -16419,7 +16494,7 @@ function renderAccount(s){
 }
 
 /* §14-8 잔고 칸 = 제목의 계좌 선택 — 상단 실행 모드와 따로 고른다(화면은 실전을 보면서 잔고는 가상 계좌를 볼 수 있게). localStorage 유지 */
-let ACCTM = (() => { try { const v = localStorage.getItem("kisDashAcctMode"); return ["dry","live","real"].includes(v) ? v : ""; } catch(e){ return ""; } })();
+let ACCTM = (() => { try { const v = WIN_STORE.getItem("kisDashAcctMode"); return ["dry","live","real"].includes(v) ? v : ""; } catch(e){ return ""; } })();
 function acctModeShown(s){ return ACCTM || normMode((s && s.mode) || (typeof mode !== "undefined" ? mode : "dry")); }
 function paintAcctModeTabs(s){
   const cur = acctModeShown(s);
@@ -16472,7 +16547,7 @@ function renderAcctPanel(s){
 document.querySelectorAll("#acctModeTabs button").forEach(b => {
   b.onclick = () => {
     ACCTM = ["dry","live","real"].includes(b.dataset.am) ? b.dataset.am : "";
-    try { if (ACCTM) localStorage.setItem("kisDashAcctMode", ACCTM); else localStorage.removeItem("kisDashAcctMode"); } catch(e){}
+    try { if (ACCTM) WIN_STORE.setItem("kisDashAcctMode", ACCTM); else WIN_STORE.removeItem("kisDashAcctMode"); } catch(e){}
     renderAcctPanel((typeof state !== "undefined" && state) || {});
   };
 });
@@ -17886,6 +17961,7 @@ function paintLeftBox(hostId, rows, posMap, emptyHtml){
           try{
             const x = await api("/api/watchlist", {method:"POST", body:JSON.stringify({action:"delete", code, strategy: delStrat})});
             toast(x.message || "삭제했습니다."); await loadWatchlist(); refresh();
+            chartSyncBroadcast("watchlist", {reason: "delete", code});   /* #8929 관심종목만 모든 창에 연동 */
           }catch(err){ toast(err.message, true); }
         })();
         return;
@@ -17987,6 +18063,7 @@ function renderLeft(){
   setClearBtn("btnClearWl", wlCodes.length);
   const noWl = "관심종목이 비었습니다.<br><b>왼쪽 종목명 입력창에 한 글자만 치면 관련 종목이 떠서 바로 추가됩니다.</b>";
   paintLeftBox("leftList", rows, posMap, noWl);
+  try { if (typeof tsortApplyKey === "function") tsortApplyKey("watchlist", false); } catch(e){}   /* #8947~#8949 관심종목 기본 정렬(상승률↓·대금↓ · 값 없는 항목 맨 뒤) */
   paintWlLiveNote();
   loadQuotes();
 }
@@ -18001,6 +18078,7 @@ async function clearWatchlistSection(strategy){
   try {
     const x = await api("/api/watchlist", {method:"POST", body: JSON.stringify({action:"clear", strategy: sec})});
     toast(x.message || (sec === "all" ? "관심종목을 정리했습니다." : `${secName} 관심종목을 정리했습니다.`)); await loadWatchlist(); refresh();
+    chartSyncBroadcast("watchlist", {reason: "clear"});   /* #8929 관심종목만 모든 창에 연동 */
   } catch(err){ toast(err.message, true); }
 }
 function normalize_symbol_strategy_js(v){ return String(v || "").toLowerCase() === "scalp" ? "scalp" : "swing"; }
@@ -19380,39 +19458,39 @@ const CH = {data:null, symbol:null, hover:null, opts:null, tf:"D", view:null, in
   follow:true,            // v2.0.4 (1번): 최신 끝에서 실시간 추종 복귀
   modes:{dry:true, live:true, real:true},   // v2.0.4 (18번): 계좌별 타점 표시 토글
   // #2912·#2919: RSI 패널 접기 상태·높이 비율 (화면별 localStorage 유지 · 드래그 핸들로 높이 조절)
-  rsiCollapsed: (()=>{ try{ return localStorage.getItem("kisDashRsiCollapsed") === "1"; }catch(e){ return false; } })(),
-  rsiFrac: (()=>{ try{ const v = parseFloat(localStorage.getItem("kisDashRsiFrac")); return (isFinite(v) && v >= 0.06 && v <= 0.32) ? v : 0.13; }catch(e){ return 0.13; } })(),
+  rsiCollapsed: (()=>{ try{ return WIN_STORE.getItem("kisDashRsiCollapsed") === "1"; }catch(e){ return false; } })(),
+  rsiFrac: (()=>{ try{ const v = parseFloat(WIN_STORE.getItem("kisDashRsiFrac")); return (isFinite(v) && v >= 0.06 && v <= 0.32) ? v : 0.13; }catch(e){ return 0.13; } })(),
   // #2951~#2957: RSI 과매수(위)/과매도(아래) 기준선 — 기본 70/30 · 지표 설정에서 변경 · localStorage 유지
-  rsiLevels: (() => { try { const o = JSON.parse(localStorage.getItem("kisDashRsiLevels") || "null") || {}; const up = Number(o.upper), lo = Number(o.lower); return {upper: (up > 50 && up < 100) ? up : 70, lower: (lo > 0 && lo < 50) ? lo : 30}; } catch(e){ return {upper: 70, lower: 30}; } })(),
+  rsiLevels: (() => { try { const o = JSON.parse(WIN_STORE.getItem("kisDashRsiLevels") || "null") || {}; const up = Number(o.upper), lo = Number(o.lower); return {upper: (up > 50 && up < 100) ? up : 70, lower: (lo > 0 && lo < 50) ? lo : 30}; } catch(e){ return {upper: 70, lower: 30}; } })(),
   marker:null,
   hoverPos:null            // #4739 호버 정보창 드래그 위치(null = 기본 위치 · 차트 상자 기준 px)
 };
 const CH_MODE_COLORS = {dry:"#63e0ae", live:"#7fb6ff", real:"#ff8d99"};
 /* #3225·#3231~#3235: 상단 전략 체크박스 필터 (스윙/단타/수동·외부) — localStorage 유지 */
-try { const _cs = JSON.parse(localStorage.getItem("kisDashChartStrats") || "null"); CH.strats = (_cs && typeof _cs === "object") ? _cs : {}; } catch(e){ CH.strats = {}; }
+try { const _cs = JSON.parse(WIN_STORE.getItem("kisDashChartStrats") || "null"); CH.strats = (_cs && typeof _cs === "object") ? _cs : {}; } catch(e){ CH.strats = {}; }
 CH.hoverMarker = null;
 /* #5537~#5543: 타점 가격 보이기 체크 — 기본 꺼짐 · localStorage 유지 (켜면 상시 표시 + 호버 시 중복 표시 금지) */
-try { CH.showMarkerPrice = localStorage.getItem("kisDashMarkerPrice") === "1"; } catch(e){ CH.showMarkerPrice = false; }
+try { CH.showMarkerPrice = WIN_STORE.getItem("kisDashMarkerPrice") === "1"; } catch(e){ CH.showMarkerPrice = false; }
 {
   const _mkp = $("chShowMarkerPrice");
   if (_mkp){
     _mkp.checked = !!CH.showMarkerPrice;
     _mkp.onchange = () => {
       CH.showMarkerPrice = !!_mkp.checked;
-      try { localStorage.setItem("kisDashMarkerPrice", CH.showMarkerPrice ? "1" : "0"); } catch(e){}
+      try { WIN_STORE.setItem("kisDashMarkerPrice", CH.showMarkerPrice ? "1" : "0"); } catch(e){}
       drawChart();
     };
   }
 }
 /* #5789: 타점 전략명 표시 체크 — 기본 꺼짐 · localStorage 유지 (끄면 캔들 위 글자 0 · 켜면 수동/홍인기 같은 전략명 표시 · 호버 툴팁은 항상) */
-try { CH.showMarkerStrat = localStorage.getItem("kisDashMarkerStrat") === "1"; } catch(e){ CH.showMarkerStrat = false; }
+try { CH.showMarkerStrat = WIN_STORE.getItem("kisDashMarkerStrat") === "1"; } catch(e){ CH.showMarkerStrat = false; }
 {
   const _mks = $("chShowMarkerStrat");
   if (_mks){
     _mks.checked = !!CH.showMarkerStrat;
     _mks.onchange = () => {
       CH.showMarkerStrat = !!_mks.checked;
-      try { localStorage.setItem("kisDashMarkerStrat", CH.showMarkerStrat ? "1" : "0"); } catch(e){}
+      try { WIN_STORE.setItem("kisDashMarkerStrat", CH.showMarkerStrat ? "1" : "0"); } catch(e){}
       drawChart();
     };
   }
@@ -19437,7 +19515,7 @@ function renderChStratFilter(){
     chk.onchange = () => {
       CH.strats = CH.strats || {};
       CH.strats[chk.dataset.cs] = !!chk.checked;
-      try { localStorage.setItem("kisDashChartStrats", JSON.stringify(CH.strats)); } catch(e){}
+      try { WIN_STORE.setItem("kisDashChartStrats", JSON.stringify(CH.strats)); } catch(e){}
       const lab = chk.closest(".csf-item"); if (lab) lab.classList.toggle("off", !chk.checked);
       paintChStratToggle();
       drawChart();
@@ -19456,7 +19534,7 @@ if ($("btnChStratToggle")) $("btnChStratToggle").onclick = () => {
   const ids = chStratBuckets();
   const allOn = ids.every(id => !(CH.strats && CH.strats[id] === false));
   ids.forEach(id => { CH.strats[id] = !allOn; });
-  try { localStorage.setItem("kisDashChartStrats", JSON.stringify(CH.strats)); } catch(e){}
+  try { WIN_STORE.setItem("kisDashChartStrats", JSON.stringify(CH.strats)); } catch(e){}
   renderChStratFilter();
   drawChart();
 };
@@ -19492,7 +19570,7 @@ function sellMarkerLabel(m){
   return "매도";
 }
 const CH_MODE_LABELS = {dry:"가상 연습", live:"모의 매매", real:"실전 매매"};
-try { const mm = JSON.parse(localStorage.getItem("kisDashMarkerModes")||"null"); if (mm && typeof mm === "object") CH.modes = Object.assign(CH.modes, mm); } catch(e){}
+try { const mm = JSON.parse(WIN_STORE.getItem("kisDashMarkerModes")||"null"); if (mm && typeof mm === "object") CH.modes = Object.assign(CH.modes, mm); } catch(e){}
 
 // v2.0.4 (12번): 거래대금 기준선(억) · 시간봉 · 화면 설정을 localStorage 에 영구 보관
 const CH_STORE_KEYS = ["kisDashChartOpts", "kisDashChartInds", "kisDashChTf", "kisDashChTrLine", "kisDashMarkerModes",
@@ -19587,14 +19665,14 @@ function normalizeInd(it, i){
 }
 function loadInds(){
   let arr = null;
-  try { arr = JSON.parse(localStorage.getItem("kisDashChartInds") || "null"); } catch(e){}
+  try { arr = JSON.parse(WIN_STORE.getItem("kisDashChartInds") || "null"); } catch(e){}
   // #4401·#4402: 거래대금 차트 이평라인(tra) 제거 — 저장된 옛 항목도 조용히 버린다(MA로 바꿔 그리지 않음)
   if (Array.isArray(arr)) arr = arr.filter(x => x && x.type !== "tra");
   if (!Array.isArray(arr) || !arr.length) arr = defaultInds();
   migrateIndColors(arr);
   CH.inds = arr.map(normalizeInd);
 }
-function saveInds(){ localStorage.setItem("kisDashChartInds", JSON.stringify(CH.inds || [])); }
+function saveInds(){ WIN_STORE.setItem("kisDashChartInds", JSON.stringify(CH.inds || [])); }
 function renderIndLegend(vals){
   const host = $("indLegend"); if (!host) return;
   /* #4965·#4967: 다시 그리기 전에 RSI 접기/펼치기 버튼을 밖으로 빼 둔다(innerHTML 로 지워지지 않게) */
@@ -19687,17 +19765,17 @@ function hexA(hex, a){
 const IND_KEYS = {entry:"indEntry", cost:"indCost", trLine:"indTrLine"};
 function loadOpts(){
   let o = null;
-  try { o = JSON.parse(localStorage.getItem("kisDashChartOpts")||"null"); } catch(e){}
+  try { o = JSON.parse(WIN_STORE.getItem("kisDashChartOpts")||"null"); } catch(e){}
   const def = {entry:true, cost:true, trLine:true, bottom:"value", trLineValue:100};
   o = Object.assign(def, o||{});
-  if (localStorage.getItem("kisDashChTrLine")) o.trLineValue = Number(localStorage.getItem("kisDashChTrLine")) || o.trLineValue;
+  if (WIN_STORE.getItem("kisDashChTrLine")) o.trLineValue = Number(WIN_STORE.getItem("kisDashChTrLine")) || o.trLineValue;
   o.trLineValue = Math.max(1, Math.min(100000, Number(o.trLineValue) || 100));
   CH.opts = o;
   Object.entries(IND_KEYS).forEach(([k,id])=>{ const el=$(id); if(el) el.checked = !!o[k]; });
   if ($("bottomMode")) $("bottomMode").value = o.bottom || "value";
   if ($("chTrLine")) $("chTrLine").value = o.trLineValue;
   // v2.0.4 (12번): 마지막에 보던 시간봉도 복원
-  const savedTf = localStorage.getItem("kisDashChTf");
+  const savedTf = WIN_STORE.getItem("kisDashChTf");
   if (savedTf && /^(\d{1,3}m|D|W|M)$/.test(savedTf)) CH.tf = savedTf;
   loadInds();
   renderIndLegend();
@@ -19710,9 +19788,9 @@ function saveOpts(){
   if ($("chTrLine")){
     o.trLineValue = Math.max(1, Math.min(100000, Math.round(Number($("chTrLine").value) || 100)));
     $("chTrLine").value = o.trLineValue;
-    localStorage.setItem("kisDashChTrLine", String(o.trLineValue));
+    WIN_STORE.setItem("kisDashChTrLine", String(o.trLineValue));
   }
-  localStorage.setItem("kisDashChartOpts", JSON.stringify(o));
+  WIN_STORE.setItem("kisDashChartOpts", JSON.stringify(o));
   saveInds();
   renderIndLegend(CH.hoverVals);
   drawChart();
@@ -19732,7 +19810,7 @@ document.querySelectorAll("#chModeToggles .ch-mode-btn").forEach(b => {
   b.onclick = () => {
     CH.modes[m] = !(CH.modes[m] !== false);
     b.classList.toggle("on", CH.modes[m] !== false);
-    localStorage.setItem("kisDashMarkerModes", JSON.stringify(CH.modes));
+    WIN_STORE.setItem("kisDashMarkerModes", JSON.stringify(CH.modes));
     drawChart();
   };
 });
@@ -19923,7 +20001,7 @@ function openIndCfg(){
         const upV = Math.max(51, Math.min(99, parseInt(($("cfgRsiUp") || {}).value, 10) || 70));
         const loV = Math.max(1, Math.min(49, parseInt(($("cfgRsiLo") || {}).value, 10) || 30));
         CH.rsiLevels = {upper: upV, lower: loV};
-        try { localStorage.setItem("kisDashRsiLevels", JSON.stringify(CH.rsiLevels)); } catch(e){}
+        try { WIN_STORE.setItem("kisDashRsiLevels", JSON.stringify(CH.rsiLevels)); } catch(e){}
         renderIndLegend();
         CH.series = {};
         if (CH.symbol) loadChart(CH.symbol, true); else drawChart();
@@ -19967,12 +20045,12 @@ async function watchSymbolWs(code){
 async function restoreLastChart(){
   if (CH.symbol) return;
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem("kisDashLastChart") || "null"); } catch(e){}
+  try { saved = JSON.parse(WIN_STORE.getItem("kisDashLastChart") || "null"); } catch(e){}
   /* #5579: 팝업창(?popout=chart)은 주소의 code·tf 로 바로 연다 — 연 창의 종목·봉 주기를 이어받는다 */
   const popCode = (typeof CHART_POPOUT !== "undefined" && CHART_POPOUT) ? String(CHART_POPOUT_PARAMS.code || "") : "";
   const popTf = (typeof CHART_POPOUT !== "undefined" && CHART_POPOUT) ? String(CHART_POPOUT_PARAMS.tf || "") : "";
   const savedCode = String(popCode || (saved && saved.code) || "").trim().toUpperCase();
-  const savedTf = String(popTf || (saved && saved.tf) || localStorage.getItem("kisDashChTf") || CH.tf || "D");
+  const savedTf = String(popTf || (saved && saved.tf) || WIN_STORE.getItem("kisDashChTf") || CH.tf || "D");
   if (/^(\d{1,3}m|D|W|M)$/.test(savedTf)){ CH.tf = savedTf; try { paintChTfButtons(); } catch(e){} }
   let code = /^[0-9A-Z]{6}$/.test(savedCode) ? savedCode : "";
   if (!code){
@@ -20006,7 +20084,7 @@ async function loadChart(code, force){
     else { CH.view = null; CH.follow = true; }
     CH.refOverlay = null; _chartRefKey = "";
     // #4094: 마지막 조회 종목·봉 주기 저장 → 다음에 열 때 자동 복원 (팝업창은 자기 종목을 주소에만 남기고 메인창 기억을 덮어쓰지 않는다 — #6350)
-    try { if (!CHART_POPOUT) localStorage.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
+    try { WIN_STORE.setItem("kisDashLastChart", JSON.stringify({code: code, tf: CH.tf, at: Date.now()})); } catch(e){}
     try { chartPopoutSyncUrl(code, CH.tf); } catch(e){}
     if (!window.__chartSyncApplying && !CHART_POPOUT) chartSyncBroadcast("code", {code: code, tf: CH.tf});   // #5579 종목 전환을 다른 창에도 반영 (#6349·#6352: 팝업창은 독립 — 알리지 않는다)
     { const ce = $("chartEmpty"); if (ce) ce.hidden = true; }
@@ -20217,7 +20295,7 @@ $("chFit").onclick = () => { chartResetView(); };
 document.querySelectorAll("#chTf button[data-tf]").forEach(b=>{
   b.onclick = () => {
     CH.tf = b.dataset.tf;
-    localStorage.setItem("kisDashChTf", CH.tf);
+    WIN_STORE.setItem("kisDashChTf", CH.tf);
     paintChTfButtons();
     if (CH.symbol) loadChart(CH.symbol, true);
     if (!window.__chartSyncApplying) chartSyncBroadcast("tf", {tf: CH.tf});   // #5579 봉 주기를 다른 창에도 반영
@@ -20227,7 +20305,7 @@ if ($("chTfMin")) $("chTfMin").onchange = () => {
   const v = $("chTfMin").value;
   if (!v) return;
   CH.tf = v;
-  localStorage.setItem("kisDashChTf", CH.tf);
+  WIN_STORE.setItem("kisDashChTf", CH.tf);
   paintChTfButtons();
   if (CH.symbol) loadChart(CH.symbol, true);
   if (!window.__chartSyncApplying) chartSyncBroadcast("tf", {tf: CH.tf});   // #5579 봉 주기를 다른 창에도 반영
@@ -22027,7 +22105,7 @@ function chInfoIndRows(idx){
 }
 /* #4946 차트 호버 정보창 접기/펼치기 — 헤더 줄(날짜·등락률·토글)만 남기고 본문 행을 접는다. 상태는 localStorage(kisDashChartInfoCollapsed)에 저장 */
 const CH_INFO_UI = {KEY: "kisDashChartInfoCollapsed", collapsed: false};
-try { CH_INFO_UI.collapsed = localStorage.getItem(CH_INFO_UI.KEY) === "1"; } catch(e){}
+try { CH_INFO_UI.collapsed = WIN_STORE.getItem(CH_INFO_UI.KEY) === "1"; } catch(e){}
 function chInfoToggleTitle(){ return CH_INFO_UI.collapsed ? "정보창 펼치기" : "정보창 접기"; }
 function chInfoToggleHtml(){
   const t = chInfoToggleTitle();
@@ -22046,7 +22124,7 @@ function chInfoSyncCollapsed(){
 }
 function chInfoSetCollapsed(v, save){
   CH_INFO_UI.collapsed = !!v;
-  if (save){ try { localStorage.setItem(CH_INFO_UI.KEY, CH_INFO_UI.collapsed ? "1" : "0"); } catch(e){} }
+  if (save){ try { WIN_STORE.setItem(CH_INFO_UI.KEY, CH_INFO_UI.collapsed ? "1" : "0"); } catch(e){} }
   chInfoSyncCollapsed();
   try { chartInfoApplyPos(); } catch(e){}
   try { chHoverRelayoutOrderTags(); } catch(e){}
@@ -23094,6 +23172,7 @@ async function addSearchedSymbol(it){
     const pf = r.prefetch || {};
     if (pf.queued && pf.queued.length) pollPrefetchNotice(pf.queued[0], it.name || it.code);
     await loadWatchlist(); refresh();
+    chartSyncBroadcast("watchlist", {reason: "add", code: it.code});   /* #8929 관심종목만 모든 창에 연동 */
     const q = $("wlQuery"); if (q) q.value = "";
     WLS.query = "";
     wlCloseDropdown();                              // #7095: 추가 완료 → 목록 닫힘
@@ -23150,6 +23229,7 @@ async function watchlistImportChange(e){
       try{
         const r = await api("/api/watchlist/import", {method:"POST", body:JSON.stringify({data, mode:"merge"})});
         toast(r.message); await loadWatchlist(); refresh();
+        chartSyncBroadcast("watchlist", {reason: "import-merge"});   /* #8929 관심종목만 모든 창에 연동 */
       }catch(err){ toast(err.message, true); return false; }
     },
     `<label style="display:flex;align-items:center;gap:8px;color:#c2c8d1;font-size:12.5px;margin-bottom:6px">
@@ -23162,6 +23242,7 @@ async function watchlistImportChange(e){
         try{
           const r = await api("/api/watchlist/import", {method:"POST", body:JSON.stringify({data, mode:"replace"})});
           toast(r.message); await loadWatchlist(); refresh();
+          chartSyncBroadcast("watchlist", {reason: "import-replace"});   /* #8929 관심종목만 모든 창에 연동 */
         }catch(err){ toast(err.message, true); return false; }
       }, "", "danger");
     };
@@ -28590,7 +28671,7 @@ async function refreshWsChip(){
   const btn = $("btnRsiToggle");
   if (btn) btn.onclick = () => {
     CH.rsiCollapsed = !CH.rsiCollapsed;
-    try { localStorage.setItem("kisDashRsiCollapsed", CH.rsiCollapsed ? "1" : "0"); } catch(e){}
+    try { WIN_STORE.setItem("kisDashRsiCollapsed", CH.rsiCollapsed ? "1" : "0"); } catch(e){}
     drawChart();
     logUiAction("click", CH.rsiCollapsed ? "RSI 패널 접기" : "RSI 패널 펴기", {});
   };
@@ -28602,7 +28683,7 @@ async function refreshWsChip(){
       const dy = ev.clientY - drag.y;
       const frac = Math.max(0.06, Math.min(0.32, drag.frac + dy / drag.H));
       CH.rsiFrac = Math.round(frac * 1000) / 1000;
-      try { localStorage.setItem("kisDashRsiFrac", String(CH.rsiFrac)); } catch(e){}
+      try { WIN_STORE.setItem("kisDashRsiFrac", String(CH.rsiFrac)); } catch(e){}
       drawChart();
     };
     const onUp = () => {
@@ -28622,7 +28703,7 @@ async function refreshWsChip(){
     });
     rh.addEventListener("dblclick", ev => {
       ev.preventDefault(); ev.stopPropagation();
-      CH.rsiFrac = 0.13; try { localStorage.setItem("kisDashRsiFrac", "0.13"); } catch(e){}
+      CH.rsiFrac = 0.13; try { WIN_STORE.setItem("kisDashRsiFrac", "0.13"); } catch(e){}
       drawChart();
     });
   }
@@ -28643,6 +28724,16 @@ function tsortKey(el){
   el.dataset.sortKey = k; return k;
 }
 function tsortSpec(key){ return Array.isArray(TSORT.specs[key]) ? TSORT.specs[key] : []; }
+/* #8947~#8949 좌측 관심종목 기본 정렬 — 사용자가 머리글을 눌러 정렬을 지정하지 않았을 때
+   1순위 전일대비(상승률 %) 내림차순 · 2순위(동률 시) 대금 내림차순 · 값이 없는 항목은 맨 뒤.
+   사용자 정렬이 있으면 그 지정이 우선한다(메인창·새 창 모두 같은 기본 정렬). */
+const TSORT_DEFAULT_SPECS = { watchlist: [{col: "2", dir: "desc"}, {col: "3", dir: "desc"}] };
+function tsortEffectiveSpec(key){
+  const s = tsortSpec(key);
+  if (s.length) return s;
+  const d = TSORT_DEFAULT_SPECS[key];
+  return Array.isArray(d) ? d : [];
+}
 /* #4920·#4924·#4934 복수 순위 정렬 — data-sort-rank="ko" 표는 선택 순서대로 '1순위·2순위·3순위' 배지를 쓴다(기존 표는 ①②③ 유지) */
 function tsortRankStyle(el){
   const host = el && el.closest ? el.closest("[data-sort-rank]") : null;
@@ -28784,7 +28875,7 @@ function tsortRowsOfGrid(box){
 function tsortApplyToContainer(container, key, isTable){
   const info = isTable ? tsortRowsOfTable(container) : tsortRowsOfGrid(container);
   if (!info || info.rows.length < 2) return;
-  const spec = tsortSpec(key);
+  const spec = tsortEffectiveSpec(key);
   if (!spec.length){
     info.rows.sort((a, b) => Number(a.dataset.naturalOrder || 0) - Number(b.dataset.naturalOrder || 0));
   } else {
@@ -28836,6 +28927,7 @@ function tsortTick(){
   if (TSORT.applying) return;
   tsortDecorateAll();
   Object.keys(TSORT.specs).forEach(k => { if (tsortSpec(k).length) tsortApplyKey(k, false); });
+  Object.keys(TSORT_DEFAULT_SPECS).forEach(k => { if (!tsortSpec(k).length) tsortApplyKey(k, false); });   /* #8947~#8949 기본 정렬 */
 }
 (function bindTableSort(){
   document.addEventListener("click", ev => {
@@ -33031,6 +33123,7 @@ async function sfAddStock(code){
     if (r.ok) toast(`${it.name || it.code} 를 ${lbl} 관심종목에 추가했습니다. (자동매매·주문은 켜지지 않습니다)`);
     else toast(r.message, true);
     await loadWatchlist();
+    chartSyncBroadcast("watchlist", {reason: "finder-add", code});   /* #8929 관심종목만 모든 창에 연동 */
     sfSyncWatchCodes();
     sfPaintResults();
   } finally { SF.addBusy = false; }
@@ -33055,6 +33148,7 @@ async function sfAddAll(){
       else failN++;
     }
     await loadWatchlist();
+    if (okN) chartSyncBroadcast("watchlist", {reason: "finder-add-all"});   /* #8929 관심종목만 모든 창에 연동 */
     sfSyncWatchCodes();
     sfPaintResults();
     let msg = `${lbl} 관심종목에 ${okN}종목 추가`;
@@ -33187,9 +33281,110 @@ function sfSetTab(tab){
    · 같은 origin 의 localStorage(주문선 초안 kisDashOrderLineDrafts · 차트 설정)를 공유하고,
      BroadcastChannel('otaku-trader-chart-sync')(미지원 시 storage 이벤트)로 종목·봉 주기·수동 모드·
      주문선 초안/주문/정정/취소를 양 창에 즉시 반영한다. senderId 로 자기 메시지는 무시해 무한 루프를 막는다. */
-function chartPopoutUrl(code, tf, md){
+/* #8924·#8925·#8927~#8929 새 창 슬롯표 — 열려 있는 새 창(팝아웃)이 자기 슬롯 번호를 localStorage 에 적어 두고,
+   닫힐 때(pagehide) 지운다. 새 창을 열 때는 비어 있는 가장 작은 슬롯(1~10)을 골라 고유 창 이름(otaku_chart_wN)을 쓴다 —
+   같은 종목을 다시 눌러도 이전 창을 재사용하지 않고 최대 10개까지 새 창이 열린다. */
+function popoutSlotsRead(){
+  try {
+    const m = JSON.parse(localStorage.getItem(POPOUT_SLOTS_KEY) || "{}");
+    const out = {};
+    if (!m || typeof m !== "object") return out;
+    const now = Date.now();
+    Object.keys(m).forEach(k => {
+      const n = Number(k); if (!(n >= 1 && n <= POPOUT_MAX)) return;
+      const e = m[k] || {};
+      if (!e || typeof e !== "object") return;
+      const at = Number(e.at || 0);
+      if (at && (now - at) > POPOUT_SLOT_MAX_AGE_MS) return;   /* 오래된 잔여 항목은 버린다 */
+      out[String(n)] = {token: String(e.token || ""), at: at};
+    });
+    return out;
+  } catch(e){ return {}; }
+}
+function popoutSlotsWrite(m){
+  try {
+    const out = {};
+    Object.keys(m || {}).forEach(k => { if (m[k]) out[k] = m[k]; });
+    if (Object.keys(out).length) localStorage.setItem(POPOUT_SLOTS_KEY, JSON.stringify(out));
+    else localStorage.removeItem(POPOUT_SLOTS_KEY);
+  } catch(e){}
+}
+function popoutSlotClaim(n, token){
+  const num = Number(n || 0);
+  if (!(num >= 1 && num <= POPOUT_MAX)) return false;
+  const m = popoutSlotsRead();
+  m[String(num)] = {token: String(token || ""), at: Date.now()};
+  popoutSlotsWrite(m);
+  return true;
+}
+function popoutSlotRelease(n, token){
+  const num = Number(n || 0);
+  if (!(num >= 1 && num <= POPOUT_MAX)) return;
+  const m = popoutSlotsRead();
+  const k = String(num);
+  if (m[k] && (!token || m[k].token === String(token))){ delete m[k]; popoutSlotsWrite(m); }
+}
+function popoutFreeSlot(){
+  const m = popoutSlotsRead();
+  for (let i = 1; i <= POPOUT_MAX; i++){ if (!m[String(i)]) return i; }
+  return 0;
+}
+function popoutAliveSlots(){
+  const m = popoutSlotsRead();
+  const out = [];
+  for (let i = 1; i <= POPOUT_MAX; i++){ if (m[String(i)]) out.push(i); }
+  return out;
+}
+function popoutNewToken(){ return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8); }
+/* 이 창이 팝업 슬롯 창이면 자기 슬롯을 슬롯표에 올리고, 닫힐 때 지운다(새로고침: pagehide 로 지웠다가 load 에서 다시 올림) */
+function initPopoutSlotRegistry(){
+  try {
+    if (typeof CHART_POPOUT === "undefined" || !CHART_POPOUT || !WIN_SLOT) return;
+    let wt = "";
+    try { wt = String(new URLSearchParams(location.search).get("wt") || ""); } catch(e){}
+    if (!wt){
+      wt = popoutNewToken();
+      try { const q = new URLSearchParams(location.search); q.set("wt", wt); history.replaceState(null, "", location.pathname + "?" + q.toString()); } catch(e){}
+    }
+    window.__popoutToken = wt;
+    popoutSlotClaim(WIN_SLOT, wt);
+    const refreshAt = () => { try { popoutSlotClaim(WIN_SLOT, wt); } catch(e){} };
+    window.addEventListener("focus", refreshAt);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshAt(); });
+    window.addEventListener("pagehide", () => { try { popoutSlotRelease(WIN_SLOT, wt); } catch(e){} });
+  } catch(e){}
+}
+/* #8964 새 창 가로 축소 제한 — innerWidth 가 연 폭(POPOUT_MIN_W)보다 작아지면 resizeTo 로 되돌린다. */
+function initPopoutMinWidthGuard(){
+  try {
+    if (typeof CHART_POPOUT === "undefined" || !CHART_POPOUT || !POPOUT_MIN_W) return;
+    try { document.body.style.setProperty("--popout-min-w", POPOUT_MIN_W + "px"); } catch(e){}
+    let t = null;
+    const enforce = () => {
+      try {
+        if (window.innerWidth >= POPOUT_MIN_W - 1) return;
+        const oh = Math.max(200, Number(window.outerHeight) || Number(screen && screen.availHeight) || 900);
+        try { window.resizeTo(POPOUT_MIN_W, oh); } catch(e){}
+      } catch(e){}
+    };
+    window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(enforce, 60); });
+    enforce();
+  } catch(e){}
+}
+function chartPopoutInfo(){
+  return {max: POPOUT_MAX, alive: popoutAliveSlots(), free: popoutFreeSlot(), winId: WIN_ID, slot: WIN_SLOT,
+          store: WIN_STORE.backend, minWidth: POPOUT_MIN_W,
+          name: (function(){ try { return window.name; } catch(e){ return ""; } })(),
+          popout: (typeof CHART_POPOUT !== "undefined") && !!CHART_POPOUT};
+}
+try { window.chartPopoutInfo = chartPopoutInfo; } catch(e){}
+
+function chartPopoutUrl(code, tf, md, winId, token, minW){
   const q = new URLSearchParams();
   q.set("popout", "chart");
+  if (winId) q.set("win", String(winId));
+  if (token) q.set("wt", String(token));
+  if (minW && Number(minW) >= 480) q.set("pw", String(Math.round(Number(minW))));   /* #8964 이 창이 줄어들 수 있는 최소 폭 = 연 폭 */
   const c = String(code || "").toUpperCase();
   if (/^[0-9A-Z]{6}$/.test(c)) q.set("code", c);
   const t = String(tf || "D");
@@ -33199,27 +33394,37 @@ function chartPopoutUrl(code, tf, md){
   return location.origin + location.pathname + "?" + q.toString();
 }
 function openChartPopout(opts){
-  const o = (opts && typeof opts === "object") ? opts : {};
   const code = String((typeof CH !== "undefined" && CH && CH.symbol) || (typeof ORD !== "undefined" && ORD && ORD.code) || "").toUpperCase();
-  const url = chartPopoutUrl(code, (typeof CH !== "undefined" && CH && CH.tf) || "D", mode);
+  const tf = (typeof CH !== "undefined" && CH && CH.tf) || "D";
+  /* #8924·#8925: 비어 있는 슬롯(1~10)을 골라 새 창을 연다 — 닫힌 창의 슬롯은 다시 쓰이고,
+     실제로 열린 창이 10개일 때만 최대 10개 안내를 띄운다. 같은 종목이어도 창을 재사용하지 않는다. */
+  const slot = popoutFreeSlot();
+  if (!slot){
+    toast(`새 창은 최대 ${POPOUT_MAX}개까지 열 수 있습니다. 창을 하나 닫고 다시 눌러 주세요.`, true);
+    return null;
+  }
+  const winId = "w" + slot;
+  const token = popoutNewToken();
   const sw = Number(screen && screen.availWidth) || 1440;
   const sh = Number(screen && screen.availHeight) || 900;
   const w = Math.min(1680, Math.max(900, sw - 40));      /* 화면의 약 85~92% 크기 */
   const h = Math.min(1000, Math.max(600, sh - 80));
-  const left = Math.max(0, Math.round((sw - w) / 2));
-  const top = Math.max(0, Math.round((sh - h) / 2));
-  /* #5936: 창 이름을 종목별로 나눈다(otaku_chart_005930 등) — 종목마다 별도 팝업을 동시에 띄우고,
-     같은 종목을 다시 열면 그 종목 팝업을 초점에 옮겨 현재 봉 주기·모드로 이어 연다.
-     #6352: 팝업 안의 `＋ 새 창`(opts.unique)은 이름을 한 번 더 구분해 지금 창을 건드리지 않고 새 창을 하나 더 띄운다 —
-     같은 종목 팝업을 여러 개 띄워도 창 이름이 겹치지 않는다. */
-  const baseName = "otaku_chart_" + (/^[0-9A-Z]{6}$/.test(code) ? code : "default");
-  const winName = o.unique ? (baseName + "_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)) : baseName;
+  const url = chartPopoutUrl(code, tf, mode, winId, token, w);
+  /* #8925: 창이 정확히 겹치지 않게 슬롯 순서대로 조금씩 계단식으로 어긋나게 놓는다(화면 밖으로는 나가지 않음) */
+  const step = (slot - 1) % 5;
+  const baseLeft = Math.round((sw - w) / 2), baseTop = Math.round((sh - h) / 2);
+  const left = Math.max(0, Math.min(Math.max(0, sw - w), baseLeft + (step - 2) * 28));
+  const top = Math.max(0, Math.min(Math.max(0, sh - h), baseTop + step * 24));
+  /* #8924·#8925: 창 이름 = 슬롯 고정 이름(otaku_chart_w1 ~ w10) — 같은 이름의 창이 없으므로 누를 때마다 새 창이 열린다 */
+  const winName = POPOUT_WIN_NAME_PREFIX + winId;
+  popoutSlotClaim(slot, token);       /* 새 창이 로드되기 전에 슬롯을 먼저 잡아 연속 클릭이 같은 슬롯을 고르지 않게 */
   let win = null;
   try {
     win = window.open(url, winName,
       `popup=yes,width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
   } catch(e){ win = null; }
   if (!win || win.closed){
+    popoutSlotRelease(slot, token);
     toast("팝업이 차단되었습니다. 브라우저 팝업 허용 후 다시 눌러 주세요.", true);
     return null;
   }
@@ -33245,6 +33450,7 @@ function chartPopoutSyncUrl(code, tf){
     if (/^[0-9A-Z]{6}$/.test(c)) q.set("code", c);
     const t = String(tf || "");
     if (/^(\d{1,3}m|D|W|M)$/.test(t)) q.set("tf", t);
+    try { if (typeof mode !== "undefined" && MODES[String(mode || "").toLowerCase()]) q.set("mode", String(mode).toLowerCase()); } catch(e){}
     const next = location.pathname + "?" + q.toString();
     if (next !== location.pathname + location.search) history.replaceState(null, "", next);
   } catch(e){}
@@ -33315,9 +33521,9 @@ function initChartPopoutUi(){
         const nb = document.createElement("button");
         nb.type = "button"; nb.id = "btnChartPopoutNew";
         nb.className = "btn ghost xs ch-popout-new";
-        nb.title = "지금 이 종목으로 팝업창을 하나 더 엽니다 — 팝업마다 다른 종목을 올려 동시에 매매할 수 있습니다";
+        nb.title = `지금 이 종목으로 새 창을 하나 더 엽니다 — 새 창은 최대 ${POPOUT_MAX}개 · 창마다 종목·봉 주기·지표가 독립입니다`;
         nb.textContent = "＋ 새 창";
-        nb.onclick = () => openChartPopout({unique: true});
+        nb.onclick = () => openChartPopout();
         btn.parentElement.insertBefore(nb, btn);
       }
     } catch(e){}
@@ -33335,7 +33541,9 @@ function initChartPopoutUi(){
 function chartSyncBroadcast(type, data){
   try {
     if (!type) return;
-    CHART_SYNC.emit(Object.assign({type: String(type)}, data || {}));
+    /* #8927·#8928·#8929 팝업창은 '관심종목' 변경만 다른 창에 알린다 — 종목·봉 주기·모드·주문선 초안은 창마다 독립 */
+    if (CHART_POPOUT && String(type) !== "watchlist") return;
+    CHART_SYNC.emit(Object.assign({type: String(type), role: CHART_POPOUT ? "popout" : "main"}, data || {}));
   } catch(e){}
 }
 const CHART_SYNC = (function(){
@@ -33372,9 +33580,16 @@ const CHART_SYNC = (function(){
 })();
 function chartSyncApply(msg){
   if (!msg || !msg.type) return;
+  /* #8929 관심종목만 모든 창에 실시간 연동 — 어느 창에서 추가·삭제·변경하든 서버 목록을 다시 읽어 좌측 관심종목이 함께 갱신된다 */
+  if (msg.type === "watchlist"){
+    try { loadWatchlist(); } catch(e){}
+    return;
+  }
+  /* #8927·#8928 팝업창은 다른 창의 종목·봉 주기·수동 모드·주문선 초안을 따라가지 않는다(자기 상태만 쓴다) */
+  if (CHART_POPOUT) return;
+  /* 방어: 팝업창이 보낸 상태 메시지는 메인창도 적용하지 않는다 */
+  if (msg.role === "popout") return;
   if (msg.type === "code"){
-    /* #6349·#6352 메인↔팝업·팝업↔팝업 종목 완전 독립 — 팝업창은 다른 창의 종목 전환을 절대 따라가지 않는다(자기 종목만 표시) */
-    if (CHART_POPOUT) return;
     const c = String(msg.code || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(c)) return;
     if (String(CH.symbol || "").toUpperCase() === c) return;
@@ -33388,7 +33603,7 @@ function chartSyncApply(msg){
     window.__chartSyncApplying = true;
     try {
       CH.tf = t;
-      try { localStorage.setItem("kisDashChTf", t); } catch(e){}
+      try { WIN_STORE.setItem("kisDashChTf", t); } catch(e){}
       try { paintChTfButtons(); } catch(e){}
       if (CH.symbol) loadChart(CH.symbol, true);
     } finally { window.__chartSyncApplying = false; }
@@ -33418,6 +33633,8 @@ __CHART_ORDER_LINES_JS__
 __FOUR_SLOT_UI_JS__
 /* ---- 시작 호출 (#2379: SE·RULE·FourSlotUI 등 모든 선언이 끝난 뒤 실행) ---- */
 initChartExpandUi();
+initPopoutSlotRegistry();
+initPopoutMinWidthGuard();
 initChartPopoutUi();
 showPage(page);
 updateModeBadge();

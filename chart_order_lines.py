@@ -169,11 +169,12 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-avail{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;height:24px;padding:0 4px;border:1px solid #2d3947;border-radius:3px;background:#161d26;color:#8b98a8;font-size:12px;white-space:nowrap}
 .colq-avail b{font-weight:600;font-variant-numeric:tabular-nums;color:#ffd2d8}
 .colq-avail.sell b{color:#cfe4ff}
-.colq-sel{flex:0 0 auto;height:26px;padding:0 3px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#ffd2d8;font-size:12px;min-width:84px;cursor:pointer}
+/* #8941·#8942 익절·손절 드롭다운 글자를 가운데 정렬 — 선택된 값이 좌측에 붙지 않고 상자 가운데에 온다(네이티브 화살표는 오른쪽 유지) */
+.colq-sel{flex:0 0 auto;height:26px;padding:0 3px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#ffd2d8;font-size:12px;min-width:84px;cursor:pointer;text-align:center;text-align-last:center}
 .colq-sel.kind-sell{color:#cfe4ff;border-color:rgba(127,182,255,.55)}
 .colq-sel.kind-tp{color:#b8f5dc;border-color:rgba(99,224,174,.6)}
 .colq-sel.kind-sl{color:#ffc9b3;border-color:rgba(255,143,107,.6)}
-.colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px}
+.colq-sel option{background:#12161b;color:#e6ebf2;font-size:12px;text-align:center}
 /* ===== #5942~#5945: 원클릭 차트 주문 모드 — 매수/매도 버튼(라벨 버튼 + 화살표 드롭다운) · 활성 커서 · 커서 위 플로팅 라벨 ===== */
 .colq-selwrap{display:inline-flex;align-items:stretch;flex:0 0 auto;height:26px;border:1px solid #33404f;border-radius:3px;background:#161d26;overflow:hidden;vertical-align:middle}
 .colq-ocbtn{display:inline-flex;align-items:center;justify-content:center;height:100%;padding:0 6px;border:0;border-right:1px solid #33404f;background:#1a222d;color:#ffd2d8;font-size:12px;line-height:24px;font-family:inherit;white-space:nowrap;cursor:pointer}
@@ -361,9 +362,13 @@ const ChartOrderLines = (function(){
      #5390: 종목별 맵({"466100":[...], "053800":[...]})으로 보관한다 — 종목을 전환해도 다른 종목 초안을 지우지 않고,
      그 종목으로 돌아오면 가격·수량·kind 그대로 복원한다. 구 포맷({code, drafts} 단일 슬롯)은 읽을 때 그 종목 엔트리로 마이그레이션한다. */
   const DRAFT_KEY = "kisDashOrderLineDrafts";
+  /* #8927·#8928 팝업창은 창 전용 저장소(WIN_STORE: sessionStorage)를 써서 주문선 초안이 메인창·다른 팝업과 섞이지 않는다 */
+  function draftStoreGet(k){ try { if (typeof WIN_STORE !== "undefined" && WIN_STORE) return WIN_STORE.getItem(k); } catch(e){} try { return localStorage.getItem(k); } catch(e){ return null; } }
+  function draftStoreSet(k, v){ try { if (typeof WIN_STORE !== "undefined" && WIN_STORE){ WIN_STORE.setItem(k, v); return; } } catch(e){} try { localStorage.setItem(k, v); } catch(e){} }
+  function draftStoreDel(k){ try { if (typeof WIN_STORE !== "undefined" && WIN_STORE){ WIN_STORE.removeItem(k); return; } } catch(e){} try { localStorage.removeItem(k); } catch(e){} }
   function loadDraftMap(){
     try {
-      const o = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      const o = JSON.parse(draftStoreGet(DRAFT_KEY) || "null");
       if (!o || typeof o !== "object") return {};
       if (Array.isArray(o.drafts)){                     /* 구 포맷 단일 슬롯 {code, drafts} → 종목 맵으로 마이그레이션 */
         const code = String(o.code || "").toUpperCase();
@@ -392,8 +397,8 @@ const ChartOrderLines = (function(){
       })).filter(d => d.price > 0 && d.qty > 0).slice(-40);
       const map = loadDraftMap();                       /* #5390: 다른 종목 엔트리는 절대 건드리지 않는다 — 현재 종목만 갱신/삭제 */
       if (list.length) map[sym] = list; else delete map[sym];
-      if (Object.keys(map).length) localStorage.setItem(DRAFT_KEY, JSON.stringify(map));
-      else localStorage.removeItem(DRAFT_KEY);
+      if (Object.keys(map).length) draftStoreSet(DRAFT_KEY, JSON.stringify(map));
+      else draftStoreDel(DRAFT_KEY);
     } catch(e){}
   }
   function restoreDrafts(sym){
