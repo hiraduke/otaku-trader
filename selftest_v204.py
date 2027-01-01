@@ -9584,6 +9584,7 @@ def t_ui_polish_1800():
                     delTxt: del ? del.textContent.trim() : '', disp: cs ? cs.display : '', w: del ? Math.round(del.getBoundingClientRect().width) : 0,
                     headerTexts: hspans.map(s => s.textContent.trim()), headerAlign: hcs,
                     headGrid: head ? getComputedStyle(head).gridTemplateColumns : '', rowGrid: rows[0] ? getComputedStyle(rows[0]).gridTemplateColumns : '',
+                    headGap: head ? getComputedStyle(head).columnGap : '', rowGap: rows[0] ? getComputedStyle(rows[0]).columnGap : '',
                     multTxt: (rows[0].querySelector('.l-mult') || {}).textContent || ''};
         })()""")
         pg.hover("#leftList .lrow"); time.sleep(0.35)
@@ -9620,10 +9621,51 @@ def t_ui_polish_1800():
         pg.evaluate("loadWatchlist()"); time.sleep(0.4)
         _hg = (wlrest.get("headGrid") or "").split()
         _rg = (wlrest.get("rowGrid") or "").split()
-        check("#5019~#5021·#5592·#5593 관심종목 열 헤더(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 4개 헤더 칸 모두 text-align:center · 열 너비는 데이터 행과 같은 그리드(고정 3열 44/50/38px — 인라인 배지 1줄 공간 확보)",
-              wlrest.get("headerTexts") == ["종목", "현재가", "전일대비", "대금"] and wlrest.get("headerAlign") == ["center", "center", "center", "center"]
-              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["44px", "50px", "38px"],
-              str({"t": wlrest.get("headerTexts"), "a": wlrest.get("headerAlign"), "hg": _hg, "rg": _rg})[:220])
+        check("#5019~#5021·#5592·#5593·#9128 관심종목 열 헤더(종목·현재가·전일대비·대금) — 종목만 좌측 정렬, 숫자 3열 헤더(현재가·전일대비·대금)는 우측 정렬로 아래 숫자와 기준선 일치 · 열 너비는 데이터 행과 같은 그리드(고정 3열 50/50/54px · 열 간격 6px — 긴 숫자 칸 넘침 없음)",
+              wlrest.get("headerTexts") == ["종목", "현재가", "전일대비", "대금"] and wlrest.get("headerAlign") == ["left", "right", "right", "right"]
+              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["50px", "50px", "54px"]
+              and wlrest.get("headGap") == "6px" and wlrest.get("rowGap") == "6px",
+              str({"t": wlrest.get("headerTexts"), "a": wlrest.get("headerAlign"), "hg": _hg, "rg": _rg, "gap": [wlrest.get("headGap"), wlrest.get("rowGap")]})[:220])
+        # #9128 관심종목 목록 — 현재가·전일대비·대금 열 분리(열 간격 6px)·숫자 칸 넘침 0·대금 우측정렬(tabular-nums) · 1440/1920 실측
+        _c9128 = {}
+        for _vw in (1440, 1920):
+            pg.set_viewport_size({"width": _vw, "height": 1000}); time.sleep(0.7)
+            _c9128[str(_vw)] = pg.evaluate(r"""(() => {
+                const rows = [...document.querySelectorAll('#leftList .lrow')];
+                if (rows.length < 3) return {rows: rows.length};
+                const LONG = ['259,000', '+19.36%', '11,077억'];
+                const prev = rows.map(el => [el.querySelector('.l-px b').textContent, el.querySelector('.l-chg').textContent, el.querySelector('.l-mult').textContent]);
+                rows.forEach(el => { el.querySelector('.l-px b').textContent = LONG[0]; el.querySelector('.l-chg').textContent = LONG[1]; el.querySelector('.l-mult').textContent = LONG[2]; });
+                void document.body.offsetHeight;
+                const TR = el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+                const info = rows.map(el => {
+                    const px = el.querySelector('.l-px b'), chg = el.querySelector('.l-chg'), mu = el.querySelector('.l-mult');
+                    const a = TR(px), b = TR(chg), c = TR(mu), pr = px.getBoundingClientRect(), gr = chg.getBoundingClientRect(), cr = mu.getBoundingClientRect();
+                    const sPx = getComputedStyle(px), sChg = getComputedStyle(chg), sMu = getComputedStyle(mu);
+                    return {g1: b.left - a.right, g2: c.left - b.right,
+                            fitPx: a.left >= pr.left - 0.5 && a.right <= pr.right + 0.5, fitChg: b.left >= gr.left - 0.5 && b.right <= gr.right + 0.5,
+                            fitMu: c.left >= cr.left - 0.5 && c.right <= cr.right + 0.5,
+                            align: [sPx.textAlign, sChg.textAlign, sMu.textAlign].join(','),
+                            tab: sPx.fontVariantNumeric === 'tabular-nums' && sChg.fontVariantNumeric === 'tabular-nums' && sMu.fontVariantNumeric === 'tabular-nums',
+                            muRight: cr.right};
+                });
+                rows.forEach((el, i) => { el.querySelector('.l-px b').textContent = prev[i][0]; el.querySelector('.l-chg').textContent = prev[i][1]; el.querySelector('.l-mult').textContent = prev[i][2]; });
+                const head = document.getElementById('leftHead'); const hs = head ? [...head.querySelectorAll('span')] : [];
+                const muRights = info.map(r => r.muRight);
+                return {rows: rows.length, minGap: Math.min(...info.map(r => Math.min(r.g1, r.g2))), fits: info.every(r => r.fitPx && r.fitChg && r.fitMu),
+                        aligns: [...new Set(info.map(r => r.align))], tab: info.every(r => r.tab),
+                        colGap: getComputedStyle(rows[0]).columnGap, spread: Math.max(...muRights) - Math.min(...muRights),
+                        headAlign: hs.map(s => getComputedStyle(s).textAlign), headMuRight: hs[3] ? hs[3].getBoundingClientRect().right : 0, muRight: muRights[0]};
+            })()""")
+        pg.set_viewport_size({"width": 1920, "height": 1080}); time.sleep(0.5)
+        _c9ok = all(_c9128[k].get("rows", 0) >= 3 and _c9128[k].get("minGap", 0) >= 6 and _c9128[k].get("fits") is True
+                    and _c9128[k].get("aligns") == ["right,right,right"] and _c9128[k].get("tab") is True
+                    and _c9128[k].get("colGap") == "6px" and _c9128[k].get("spread", 9) <= 0.5
+                    and _c9128[k].get("headAlign") == ["left", "right", "right", "right"]
+                    and abs(_c9128[k].get("headMuRight", 0) - _c9128[k].get("muRight", 999)) <= 3
+                    for k in ("1440", "1920"))
+        check("#9128 관심종목 목록 열 분리 — 1440·1920 실측: 긴 숫자(259,000 / +19.36% / 11,077억)에서도 각 컬럼 사이 여백 6px 이상(겹침·붙음 0) · 숫자 칸 넘침 0 · 대금 헤더·숫자 셀 우측 정렬(tabular-nums)로 모든 행 오른쪽 끝 일치 · 현재가·전일대비 우측 정렬",
+              _c9ok, str(_c9128)[:420])
         # 1280px: 로그 탭 줄·가운데 필터 줄(두 줄로 접힌 탭 아래 줄)을 잔고·수익률 '시간·일·주·월·년' 줄에 맞춤
         pg.set_viewport_size({"width": 1280, "height": 1024}); time.sleep(0.8)
         a1280 = pg.evaluate(r"""(() => {
@@ -11098,7 +11140,7 @@ def t_ui_followup_5592_5796_ui():
           and '#leftList .lrow .l-name{flex-direction:row;align-items:center;gap:3px;min-width:0;line-height:1.2}' in src
           and '#leftList .lrow .l-name .l-badge-line{display:inline-flex;align-items:center;min-width:0;height:auto;margin-top:0;flex:0 0 auto}' in src
           and '#leftList .lrow .l-name .wl-badge{font-size:12px;line-height:14px;padding:0 2px;' in src
-          and 'grid-template-columns:minmax(0,1fr) 44px 50px 38px;gap:2px' in src,
+          and 'grid-template-columns:minmax(0,1fr) 50px 50px 54px;gap:6px' in src,
           "")
     check("#5597·#5598 정적 — 메인 차트 분봉 드롭다운 기본 문구 `선택`(30~480 수치 제거 정정) · 옵션 9단계 유지",
           '<option value="">선택</option>' in src and '30~480 선택' not in src
