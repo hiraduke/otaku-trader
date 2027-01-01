@@ -1562,13 +1562,17 @@ class KisApi:
 
     # ---- 주문 (모의투자 전용 TR만) ------------------------------------
     # #2188: KIS 해시키(/uapi/hashkey)는 더 이상 사용하지 않는다(EGW00318) — 발급 호출·hashkey 헤더 없이 주문 전송.
-    def order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str = "00") -> dict:
+    def order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str = "00",
+                   exchange: str = "KRX") -> dict:
         """side: buy/sell, dvsn: 00 지정가 / 01 시장가 (가격은 시장가일 때 0).
 
         모의(paper)는 VTTC0802U/VTTC0801U, 실전(real)은 TTTC0012U/TTTC0011U.
+        exchange 는 KIS 주문 거래소 구분(EXCG_ID_DVSN_CD, 기본 "KRX"; "NXT" 등 확장용).
+        호출부가 exchange 를 생략하면 기존과 100% 동일하게 KRX 로 전송한다.
         """
         if side not in ("buy", "sell"):
             raise ValueError(side)
+        exch = str(exchange or "KRX").strip().upper() or "KRX"
         if self.mode == "real":
             tr_id = TR_BUY_REAL if side == "buy" else TR_SELL_REAL
             assert_real_tr(tr_id)
@@ -1579,7 +1583,7 @@ class KisApi:
             "CANO": self.cano, "ACNT_PRDT_CD": self.prdt,
             "PDNO": code, "ORD_DVSN": dvsn, "ORD_QTY": str(int(qty)),
             "ORD_UNPR": str(int(price) if dvsn == "00" else 0),
-            "EXCG_ID_DVSN_CD": "KRX",
+            "EXCG_ID_DVSN_CD": exch,
             "SLL_TYPE": "01" if side == "sell" else "",
             "CNDT_PRIC": "",
         }
@@ -1599,13 +1603,16 @@ class KisApi:
             "ord_orgno": str(out.get("KRX_FWDG_ORD_ORGNO") or ""),
         }
 
-    def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "") -> dict:
+    def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "",
+                     exchange: str = "KRX") -> dict:
         """주식주문 정정취소(취소) — 미체결 주문의 잔량을 취소한다.
 
         모의(paper) VTTC0013U / 실전(real) TTTC0013U. 주문과 마찬가지로 자동 재전송하지 않는다.
+        exchange 는 KIS 주문 거래소 구분(EXCG_ID_DVSN_CD, 기본 "KRX").
         """
         if not odno:
             raise ValueError("odno")
+        exch = str(exchange or "KRX").strip().upper() or "KRX"
         if self.mode == "real":
             tr_id = TR_CANCEL_REAL
             assert_real_tr(tr_id)
@@ -1617,7 +1624,7 @@ class KisApi:
             "KRX_FWDG_ORD_ORGNO": str(ord_orgno or ""),
             "ORGN_ODNO": str(odno), "ORD_DVSN": "00", "RVSE_CNCL_DVSN_CD": "02",
             "ORD_QTY": "0", "ORD_UNPR": "0", "QTY_ALL_ORD_YN": "Y",
-            "EXCG_ID_DVSN_CD": "KRX",
+            "EXCG_ID_DVSN_CD": exch,
         }
         headers = self._headers(tr_id)
         # #2188: 정정·취소도 hashkey 없이 전송
@@ -1632,8 +1639,13 @@ class KisApi:
                 "odno": str(out.get("ODNO") or ""), "tr_id": tr_id}
 
     # ---- 체결내역 · 주문가능금액 (실전 TTTC0081R / TTTC8908R, 모의 VTTC8001R / VTTC8908R) ----
-    def daily_fills(self, start_date: str, end_date: str, code: str = "") -> list:
-        """주식일별주문체결조회 — 오늘 체결된 주문 목록."""
+    def daily_fills(self, start_date: str, end_date: str, code: str = "",
+                    exchange: str = "KRX") -> list:
+        """주식일별주문체결조회 — 오늘 체결된 주문 목록.
+
+        exchange 는 KIS 주문 거래소 구분(EXCG_ID_DVSN_CD, 기본 "KRX").
+        """
+        exch = str(exchange or "KRX").strip().upper() or "KRX"
         tr_id = TR_FILLS_REAL if self.mode == "real" else TR_FILLS_PAPER
         status, parsed = self._http(
             "GET", "/uapi/domestic-stock/v1/trading/inquire-daily-ccld",
@@ -1642,7 +1654,7 @@ class KisApi:
                     "INQR_STRT_DT": start_date, "INQR_END_DT": end_date,
                     "SLL_BUY_DVSN_CD": "00", "INQR_DVSN": "00", "PDNO": code or "",
                     "CCLD_DVSN": "00", "ORD_GSNK_BLNK_YN": "", "ORD_DVSN_CD": "",
-                    "EXCG_ID_DVSN_CD": "KRX", "CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
+                    "EXCG_ID_DVSN_CD": exch, "CTX_AREA_FK100": "", "CTX_AREA_NK100": ""},
             tr_id=tr_id,
         )
         if status != 200 or not isinstance(parsed, dict) or str(parsed.get("rt_cd")) != "0":
