@@ -8190,8 +8190,13 @@ def t_ux_upgrade():
             ORD.side = orig.side; ORD.type = orig.type; updateOrderForm();
             const lab = [...document.querySelectorAll('.ticket .field label')].find(x => x.innerText.includes('금액 (원)'));
             const lr = lab.getBoundingClientRect(); const tk = document.querySelector('.order-cols > .ticket').getBoundingClientRect();
-            const sb = document.getElementById('ordSubmit'); const sub = sb.getBoundingClientRect();
+            const sb = document.getElementById('ordSubmit'); let sub = sb.getBoundingClientRect();
+            /* #8958~#8962 좁은 폭(1280)에서는 가운데 min-width 로 main 이 가로 스크롤된다 — 버튼이 보이도록 스크롤해 확인하고 원래 스크롤로 되돌린다 */
+            const __mn = document.querySelector('main'); const __sl0 = __mn ? __mn.scrollLeft : 0;
+            try { sb.scrollIntoView({block: 'nearest', inline: 'center'}); } catch(e){}
+            sub = sb.getBoundingClientRect();
             const el = document.elementFromPoint(sub.left + sub.width / 2, sub.top + sub.height / 2);
+            if (__mn) __mn.scrollLeft = __sl0;
             const res = Object.assign(out, {side: segInfo('ordSide'), type: segInfo('ordType'), states,
               lab: {txt: lab.innerText.replace(/\\s+/g, ' ').trim(), clipped: lab.scrollWidth > lab.clientWidth + 1, leftOk: lr.left >= tk.left - 1, w: Math.round(lr.width), sw: lab.scrollWidth, cw: lab.clientWidth},
               sub: {txt: sb.innerText.trim(), visible: sub.bottom <= innerHeight && sub.top >= 0, w: Math.round(sub.width), h: Math.round(sub.height),
@@ -9594,7 +9599,8 @@ def t_ui_polish_1800():
         # #8563~#8565 대표님 지시 — 관심종목 개별 삭제는 확인창 없이 바로 삭제하고 토스트만 띄운다
         wl_file = os.path.join(WORK, "run", "watchlist.json")
         wl_orig = open(wl_file, "rb").read()
-        wlbefore = pg.evaluate("(() => { const s = ((watchlist && watchlist.symbols) || [])[0] || null; return s ? {code: s.code, n: watchlist.symbols.length} : null; })()")
+        # #8947~#8949 기본 정렬(상승률↓·대금↓)이면 첫 줄이 watchlist 원래 순서의 첫 종목과 다르다 — 화면 첫 줄의 종목 코드를 지운다
+        wlbefore = pg.evaluate("(() => { const el = document.querySelector('#leftList .lrow'); const s = ((watchlist && watchlist.symbols) || [])[0] || null; return (el && s) ? {code: el.dataset.code, n: watchlist.symbols.length} : null; })()")
         pg.click("#leftList .lrow .lx"); time.sleep(0.9)
         wldel = pg.evaluate(r"""(() => {
             const t = document.getElementById('toast');
