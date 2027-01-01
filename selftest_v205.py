@@ -490,9 +490,9 @@ def t_chart_boundary_and_ui():
           and "kisDashRsiCollapsed" in src and "kisDashRsiFrac" in src
           and "CH.rsiCollapsed" in src and "bindRsiPanel" in src, "")
     # 관심종목 스크롤바 자리
-    check("관심종목 스크롤바 자리 고정(scrollbar-gutter) + 머리글 우측 여백 분리",
+    check("관심종목 스크롤바 자리 고정(scrollbar-gutter) + 머리글 우측 여백 분리(#9128 — 행 좌우 패딩 4px 에 맞춰 머리글 우측 여백 13px)",
           ".left-box .list-wrap{scrollbar-gutter:stable}" in src
-          and ".left-box .list-head{padding-right:15px}" in src, "")
+          and ".left-box .list-head{padding-right:13px}" in src, "")
     # 공통 정렬 엔진
     check("공통 3단 다중 우선순위 정렬 엔진 — ①②③ 표시 · 오름/내림/해제 · 자동 재번호",
           all(x in src for x in ("function tsortToggle", "function tsortApplyKey", "SORT_RANK_MARKS = [\"①\", \"②\", \"③\"]",

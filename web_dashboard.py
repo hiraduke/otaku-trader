@@ -10627,8 +10627,10 @@ main{max-width:2160px;width:100%;margin-left:auto;margin-right:auto}
 .left-box .list-wrap{flex:1;min-height:0}
 .list-head,.lrow{display:grid;grid-template-columns:minmax(0,1fr) 50px 44px 46px;align-items:center;gap:2px;padding:2px 5px}
 .list-head{background:#12161b;border-bottom:1px solid var(--line);color:var(--dim);font-size:9.5px;font-weight:500;flex:0 0 auto}
-/* #5019~#5021: 관심종목 열 머리(종목·현재가·전일대비·대금) 항목별 가운데 정렬 — 열 너비는 아래 데이터 행과 같은 그리드 */
-.list-head span{text-align:center}
+/* #5019~#5021: 관심종목 열 머리(종목·현재가·전일대비·대금) — 열 너비는 아래 데이터 행과 같은 그리드 */
+/* #9128 열 머리도 숫자 칸(현재가·전일대비·대금)은 우측 정렬로 아래 숫자와 기준선을 맞추고 종목만 좌측 정렬 */
+.list-head span{text-align:right;font-variant-numeric:tabular-nums}
+.list-head span:first-child{text-align:left}
 .list-wrap{flex:1;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .ret-row.clickable{cursor:pointer}
 .ret-row.clickable:hover{background:#1e2733}
@@ -12259,8 +12261,9 @@ body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
 .list-head{font-size:12px;padding:4px 6px}
 .list-head span{font-size:12px}
 /* #5019~#5021 관심종목 헤더 칸 너비·패딩은 아래 데이터 행과 같은 그리드 */
-.list-head{padding:3px 6px;grid-template-columns:minmax(0,1fr) 44px 50px 38px;gap:2px}
-.lrow{min-height:30px;padding:3px 6px;grid-template-columns:minmax(0,1fr) 44px 50px 38px;gap:2px}
+/* #9128 관심종목 열 분리 — 현재가 50 · 전일대비 54 · 대금 54px 로 긴 숫자(259,000 / +19.36% / 11,077억)가 어떤 글꼴에서도 칸을 넘지 않게 하고 열 간격 6px 확보 */
+.list-head{padding:3px 4px;grid-template-columns:minmax(0,1fr) 50px 54px 54px;gap:6px}
+.lrow{min-height:30px;padding:3px 4px;grid-template-columns:minmax(0,1fr) 50px 54px 54px;gap:6px}
 .lrow .l-name{line-height:1.35;min-width:0}
 .lrow .l-name b{font-size:13px;line-height:1.35}
 .lrow .l-px{line-height:1.2}
@@ -12341,7 +12344,7 @@ table.dt td .badge,table.dt td .sb{overflow:visible;text-overflow:clip}
 @media (max-width:1200px){.ind-bar{flex-wrap:wrap}}
 /* #2912·#2919 관심종목 스크롤바 자리 고정 — 거래대금 숫자·머리글 가림 방지 */
 .left-box .list-wrap{scrollbar-gutter:stable}
-.left-box .list-head{padding-right:15px}
+.left-box .list-head{padding-right:13px}
 /* #2891~#2911 공통 3단 다중 우선순위 정렬 */
 .sortable-h{cursor:pointer;user-select:none;position:relative}
 .sortable-h:hover{color:#e6edf6}
@@ -13229,7 +13232,7 @@ button.ce-mirrorrow:focus-visible{outline:1px solid #5b8fd6;outline-offset:1px}
 .left-box.wl-unified{flex:1 1 auto}
 .left-box-head .wl-slots,.left-head .wl-slots{font-size:12px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .left-box-head .wl-slots b,.left-head .wl-slots b{font-weight:400;color:#d8e4f2}
-#leftList .lrow{padding:1px 6px}
+#leftList .lrow{padding:1px 4px}
 /* #5592·#5593: 종목명 + 전략/수동 배지 인라인 1줄 — 배지가 다음 줄로 떨어져 행이 2줄이 되지 않게 한다 */
 #leftList .lrow .l-name{flex-direction:row;align-items:center;gap:3px;min-width:0;line-height:1.2}
 #leftList .lrow .l-name b{flex:0 1 auto;min-width:0;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.15}
@@ -13358,8 +13361,9 @@ body.chart-popout .col-left .cand-btn,
 body.chart-popout .col-left .wl-clear,
 body.chart-popout .col-left .wl-search{display:none!important}
 /* 팝업창 목록은 대표님 참고 화면(att 1147)처럼 좁은 폭에 맞는 3열 — 종목 · 등락률 · 대금 */
+/* #9128 팝업 3열(종목·등락률·대금)도 같은 숫자 칸 너비(등락률 54 · 대금 54px)로 칸 넘침 없이 */
 body.chart-popout .col-left .list-head,
-body.chart-popout .col-left .lrow{grid-template-columns:minmax(0,1fr) 54px 46px!important;padding-left:8px!important;padding-right:8px!important}
+body.chart-popout .col-left .lrow{grid-template-columns:minmax(0,1fr) 54px 54px!important;padding-left:8px!important;padding-right:8px!important}
 body.chart-popout .col-left .list-head span:nth-child(2),
 body.chart-popout .col-left .lrow .l-px{display:none!important}
 body.chart-popout .col-left .list-head span{font-size:11px!important}
@@ -25530,7 +25534,7 @@ function bindSimChartEvents(cv, box, info, S, opts){
    같은 화면(조건식 탭) 안에서 조건을 바꿀 때마다 /api/strategy_backtest 로 다시 계산해
    매수·매도 타점을 즉시 갱신한다. 렌더·조작은 기존 조건식 빌더 타점 차트(drawSimChart·bindSimChartEvents)를 그대로 재사용. */
 const CECH = {sim: null, view: null, hover: null, hoverY: null, yScale: 1, follow: true, selBox: null,
-              _geom: null, _markerLabels: [], _drag: null, tf: "D", code: "", timer: null, seq: 0, rev: 0,
+              _geom: null, _markerLabels: [], _drag: null, tf: "D", code: "", timer: null, seq: 0, rev: 0, side: "buy",
               minH: 150, oxPanel: false, emptyText: "조건식을 계산하면 여기에 매수·매도 타점이 표시됩니다."};
 /* #6867·#6869·#6871·#6872 찾은 예시 — 저장된 봉 자료만으로 관심종목을 계산해 차트 안 2열×5행 목록으로 보여 준다 */
 const CEX = {seq: 0, timer: null, side: "buy", items: [], total: 0, searched: 0, missing: 0, as_of: "", folded: true,
@@ -25687,6 +25691,11 @@ function ceHudDefault(){
   const idx = (CECH.hover != null && CECH.hover >= 0 && CECH.hover < r.bars.length) ? CECH.hover : r.bars.length - 1;
   ceHudPaint(r, r.bars[idx], idx);
 }
+/* #9166~#9170 대표님 지시: 캔들 정보 HUD의 조건 O/X 줄은 지금 편집 중인 면만 — 매수편집엔 매수 조건, 매도편집엔 매도 조건만 보여 준다 */
+function ceHudSide(){
+  try { const st = ceStrategy(); if (st) return ceCurSideOf(st) === "sell" ? "sell" : "buy"; } catch(e){}
+  return (typeof CECH !== "undefined" && CECH.side === "sell") ? "sell" : "buy";
+}
 function ceChartHoverHtml(r, b, idx){
   const prev = r.bars[idx - 1];
   const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
@@ -25720,7 +25729,7 @@ function ceChartHoverHtml(r, b, idx){
         `</div>` +
         `<div class="ce-hud-r"><span class="k">거래량</span><span class="v">${fmt(b.v)}</span></div>` +
         `<div class="ce-hud-r"><span class="k">거래대금</span><span class="v">${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</span></div>` +
-        mkRow + condRow("매수 조건", b.buy, b.buy_ok) + condRow("매도 조건", b.sell, b.sell_ok) +
+        mkRow + (ceHudSide() === "sell" ? condRow("매도 조건", b.sell, b.sell_ok) : condRow("매수 조건", b.buy, b.buy_ok)) +
       `</div>` +
     `</div>`;
 }
@@ -25983,6 +25992,7 @@ async function ceRunChart(){
     // #6872 현재 편집 중인 면(매수/매도)의 충족 봉을 타점으로 표시 — 찾은 예시에서 고른 종목도 같은 기준
     try {
       const sideNow = ceEnsureSel(st).side;
+      CECH.side = sideNow;   /* #9166~#9170 HUD 조건 줄은 이 편집 면만 표시 */
       const sideMarks = [];
       (r.bars || []).forEach((b, i) => {
         const ok = sideNow === "sell" ? !!b.sell_ok : !!b.buy_ok;
