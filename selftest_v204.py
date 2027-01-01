@@ -12643,8 +12643,12 @@ def t_cond_layout_3995_ui():
         const R = e => { if (!e) return null; const b = e.getBoundingClientRect();
             return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
         const ex = q('#ceExamples'), hv = q('#ceChartHover'), box = q('#ceChartBox'), foot = q('#ceEzFoot'), form = q('#ceEzFoot .ce-formula');
+        const note = q('#ceChartNote'), lines = q('#ceChartLines');
         return {docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-            foot: R(foot), formula: R(form), box: R(box), ex: R(ex), hv: R(hv),
+            foot: R(foot), formula: R(form), box: R(box), ex: R(ex), hv: R(hv), note: R(note), lines: R(lines),
+            noteHidden: note ? !!note.hidden : null, linesHidden: lines ? !!lines.hidden : null,
+            hvCollapsed: hv ? hv.classList.contains('collapsed') : false,
+            hvChipDisp: hv && hv.querySelector('.ce-hud-chip') ? getComputedStyle(hv.querySelector('.ce-hud-chip')).display : '',
             exParent: ex && ex.parentElement ? ex.parentElement.id : '',
             exInChart: !!(box && ex && box.contains(ex)), exHidden: ex ? !!ex.hidden : null,
             exFolded: ex ? ex.classList.contains('folded') : null,
@@ -12693,10 +12697,16 @@ def t_cond_layout_3995_ui():
               and m["ex"]["b"] <= m["foot"]["b"] + 1 and m["ex"]["t"] >= m["formula"]["b"] - 1
               and m["ex"]["h"] >= 20 and m["colScroll"] <= 1 and m["docOv"] == 0 and not errors,
               str({k: m[k] for k in ("exParent", "exInChart", "ex", "formula", "foot", "colScroll", "docOv")})[:320])
-        check("#3995·#6403 1440px 호버 전 — 캔들 호버 요약 바(#ceChartHover)는 우측 수식 패널(#ceEzFoot)의 '찾은 예시' 아래에 있고 비어 있을 땐 숨김 · 찾은 예시 기본 접힘(접힌 요약 배지)",
-              (not m["hvInBox"]) and m["hvInFoot"] and m["hvParent"] == "ceEzFoot" and m["hvDisplay"] == "none"
+        check("#8988·#8990 1440px 호버 전 — 캔들 정보 HUD(#ceChartHover)는 타점 차트 상자(#ceChartBox) 안 좌측 상단에 있고 호버가 없어도 기본으로 마지막 캔들 정보(시·고·저·종·거래량·등락률)를 보여 줌 · 차트 상자 안에 들어옴 · 찾은 예시 기본 접힘(접힌 요약 배지)",
+              m["hvInBox"] and m["hvParent"] == "ceChartBox" and (not m["hvInFoot"]) and (not m["hvCollapsed"])
+              and m["hvDisplay"] != "none" and len(m["hvText"]) > 20 and ("시" in m["hvText"]) and ("종" in m["hvText"])
+              and ("거래량" in m["hvText"]) and ("거래대금" in m["hvText"]) and ("%" in m["hvText"])
+              and m["box"] and m["hv"] and m["hv"]["l"] >= m["box"]["l"] - 1 and m["hv"]["t"] >= m["box"]["t"] - 1
+              and m["hv"]["r"] <= m["box"]["r"] + 1 and m["hv"]["b"] <= m["box"]["b"] + 1
+              and (m["noteHidden"] or not m["note"] or m["hv"]["t"] >= m["note"]["b"] - 1)
+              and (m["linesHidden"] or not m["lines"] or m["hv"]["t"] >= m["lines"]["b"] - 1)
               and m["exFolded"] and m["exListH"] == 0 and m["exBtn"] == "펼치기" and m["exTitle"].startswith("찾은 예시 "),
-              str({k: m[k] for k in ("hvParent", "hvInBox", "hvInFoot", "hvDisplay", "exFolded", "exListH", "exBtn", "exTitle")})[:260])
+              str({k: m[k] for k in ("hvParent", "hvInBox", "hvInFoot", "hvDisplay", "hvCollapsed", "hv", "box", "note", "noteHidden", "lines", "linesHidden", "exFolded")})[:320])
         # 접기/펼치기 유지 — 접힌 배지 클릭으로 펼침, 접기 버튼으로 다시 접힘
         pg.click("#ceExHead"); time.sleep(0.4)
         eo = pg.evaluate(MEAS)
@@ -12714,20 +12724,22 @@ def t_cond_layout_3995_ui():
         r = pg.evaluate("(() => { const b = document.getElementById('ceChart').getBoundingClientRect(); return {l: b.left, t: b.top, w: b.width, h: b.height}; })()")
         pg.mouse.move(r["l"] + r["w"] * 0.62, r["t"] + r["h"] * 0.55); time.sleep(0.7)
         hv = pg.evaluate(MEAS)
-        check("#3995·#6403 1440px 캔들 호버 — 요약 바(날짜·시/고/저/종·거래량·대금)가 타점 차트를 가리지 않고 우측 수식 패널의 찾은 예시 아래 빈 공간에 뜸 · 패널 안(밖으로 잘림 0 · 가로·세로 넘침 0) · 차트 상자는 그대로",
-              hv["hvDisplay"] != "none" and len(hv["hvText"]) > 10 and ("시 " in hv["hvText"]) and ("거래량" in hv["hvText"]) and ("대금" in hv["hvText"])
-              and hv["box"] and hv["hv"] and hv["foot"] and hv["ex"]
-              and hv["hvParent"] == "ceEzFoot" and hv["hvInFoot"] and (not hv["hvInBox"])
-              and hv["hvAfterEx"]
-              and hv["hv"]["t"] >= hv["foot"]["t"] - 1 and hv["hv"]["b"] <= hv["foot"]["b"] + 1
-              and hv["hv"]["l"] >= hv["foot"]["l"] - 1 and hv["hv"]["r"] <= hv["foot"]["r"] + 1
-              and hv["hv"]["b"] <= hv["box"]["t"] + 1
-              and hv["hvOverflow"] <= 1 and hv["hvWOverflow"] <= 1,
-              str({k: hv[k] for k in ("hvParent", "hvInBox", "hvAfterEx", "hv", "foot", "box", "ex", "hvOverflow", "hvWOverflow")})[:300] + " " + (hv["hvText"][:90]))
+        check("#8988 1440px 캔들 호버 — 호버한 봉의 OHLC·등락률·거래량·대금으로 갱신(기본 마지막 캔들에서 바뀜) · 타점 차트 상자 안 좌측 상단 오버레이 · 지표 범례·1분봉 안내와 겹침 0 · 가로·세로 넘침 0",
+              hv["hvDisplay"] != "none" and len(hv["hvText"]) > 10 and ("시" in hv["hvText"]) and ("종" in hv["hvText"]) and ("거래량" in hv["hvText"]) and ("거래대금" in hv["hvText"]) and ("%" in hv["hvText"])
+              and hv["hvText"] != m["hvText"]
+              and hv["box"] and hv["hv"]
+              and hv["hvParent"] == "ceChartBox" and hv["hvInBox"] and (not hv["hvInFoot"])
+              and hv["hv"]["l"] >= hv["box"]["l"] - 1 and hv["hv"]["r"] <= hv["box"]["r"] + 1
+              and hv["hv"]["t"] >= hv["box"]["t"] - 1 and hv["hv"]["b"] <= hv["box"]["b"] + 1
+              and (hv["noteHidden"] or not hv["note"] or hv["hv"]["t"] >= hv["note"]["b"] - 1)
+              and (hv["linesHidden"] or not hv["lines"] or hv["hv"]["t"] >= hv["lines"]["b"] - 1)
+              and hv["hvWOverflow"] <= 1,
+              str({k: hv[k] for k in ("hvParent", "hvInBox", "hv", "box", "note", "noteHidden", "lines", "linesHidden", "hvWOverflow")})[:320] + " " + (hv["hvText"][:90]))
         pg.mouse.move(4, 4); time.sleep(0.4)
         hl = pg.evaluate(MEAS)
-        check("#3995 1440px 호버 이탈 — 요약 바가 다시 숨겨짐(차트 아래 빈 줄도 남지 않음 · 표시 중일 때만 차트 위 오버레이)",
-              hl["hvDisplay"] == "none", str({k: hl[k] for k in ("hvDisplay",)})[:160])
+        check("#8988 1440px 호버 이탈 — HUD는 사라지지 않고 기본(마지막 캔들) 정보로 돌아옴 · 타점 차트 상자 안 위치 유지",
+              hl["hvDisplay"] != "none" and hl["hvInBox"] and hl["hvText"] == m["hvText"],
+              str({k: hl[k] for k in ("hvDisplay", "hvInBox")})[:160] + " / " + str(hl["hvText"][:60]))
         # 찾은 예시 항목 클릭 이동 — 예시가 있는 경우 첫 항목 클릭 시 차트 종목이 바뀐다(0건이면 이 동작은 앞선 #6867 테스트가 검증)
         if hv["items"]:
             first_code = hv["items"][0]
@@ -12752,8 +12764,8 @@ def t_cond_layout_3995_ui():
         r = pg.evaluate("(() => { const b = document.getElementById('ceChart').getBoundingClientRect(); return {l: b.left, t: b.top, w: b.width, h: b.height}; })()")
         pg.mouse.move(r["l"] + r["w"] * 0.62, r["t"] + r["h"] * 0.55); time.sleep(0.7)
         h390 = pg.evaluate(MEAS)
-        check("#3995·#6403 390px 캔들 호버 — 한 열 스택에서는 요약 바가 예전처럼 차트 상자 안 좌측 상단 오버레이로 뜨고 가로 넘침 0 · 차트 상자 안에 들어옴(화면 밖으로 나가지 않음)",
-              h390["hvDisplay"] != "none" and len(h390["hvText"]) > 5 and ("시 " in h390["hvText"]) and h390["box"] and h390["hv"]
+        check("#8988 390px 캔들 호버 — 한 열 스택에서도 캔들 정보 HUD가 차트 상자 안 좌측 상단 오버레이로 뜨고 가로 넘침 0 · 차트 상자 안에 들어옴(화면 밖으로 나가지 않음)",
+              h390["hvDisplay"] != "none" and len(h390["hvText"]) > 5 and ("시" in h390["hvText"]) and h390["box"] and h390["hv"]
               and h390["hvParent"] == "ceChartBox" and h390["hvInBox"]
               and h390["hv"]["l"] >= h390["box"]["l"] - 1 and h390["hv"]["r"] <= h390["box"]["r"] + 1
               and h390["hv"]["t"] >= h390["box"]["t"] - 1 and h390["hv"]["b"] <= h390["box"]["b"] + 1
@@ -12765,6 +12777,257 @@ def t_cond_layout_3995_ui():
         try: browser.close()
         except Exception: pass
         try: p.stop()
+        except Exception: pass
+
+
+def t_editor_candle_hud_8988_ui():
+    """#8988·#8990 전략편집 타점차트 캔들 정보 HUD — 좌측 상단 오버레이(기본 마지막 캔들·호버 갱신) · 접기/펼치기(작은 '캔들 정보 ▸' 칩 · 상태 유지) · 기존 타점차트(마커·지표선·1분봉 안내) 회귀 없음."""
+    print("\n[20d2] #8988·#8990 전략편집 타점차트 캔들 정보 HUD — 좌측 상단 오버레이 · 호버 갱신 · 접기/펼치기(상태 유지)")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        print("  SKIP  Playwright 없음:", e); return
+    try:
+        p = sync_playwright().start(); browser = p.chromium.launch()
+    except Exception as e:
+        print("  SKIP  Chromium 실행 불가:", str(e)[:120]); return
+    def _lref(item, tf="1d", offset=0, params=None):
+        return {"item": item, "tf": tf, "offset": offset, "params": dict(params or {})}
+    def _rref(item, tf="1d", offset=0, pct=0, params=None):
+        return {"kind": "item", "item": item, "tf": tf, "offset": offset, "pct": pct, "params": dict(params or {})}
+    def _ezrow(rid, left, op, right, on=True, join="AND"):
+        return {"id": rid, "on": on, "join": join, "key": "eztp", "tf": "1d",
+                "params": {"eztp": {"left": left, "op": op, "right": right}}}
+    SNAP = r"""(() => {
+        const q = s => document.querySelector(s);
+        const R = e => { if (!e) return null; const b = e.getBoundingClientRect();
+            return {l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height)}; };
+        const hv = q('#ceChartHover'), box = q('#ceChartBox'), note = q('#ceChartNote'), lines = q('#ceChartLines');
+        const panel = hv ? hv.querySelector('.ce-hud-panel') : null, chip = hv ? hv.querySelector('.ce-hud-chip') : null;
+        const ohlc = hv ? [...hv.querySelectorAll('.ce-hud-ohlc .v')].map(x => x.innerText.trim()) : [];
+        const kv = {};
+        if (hv) hv.querySelectorAll('.ce-hud-r').forEach(r => { const k = (r.querySelector('.k') || {}).innerText || ''; const v = (r.querySelector('.v') || {}).innerText || ''; kv[k.trim()] = v.trim(); });
+        const head = hv ? {
+            date: ((hv.querySelector('.ce-hud-h b') || {}).innerText || '').trim(),
+            tf: ((hv.querySelector('.ce-hud-h .tf') || {}).innerText || '').trim(),
+            chg: ((hv.querySelector('.ce-hud-h .chg') || {}).innerText || '').trim() } : {};
+        const sim = (typeof CECH !== 'undefined' && CECH.sim) ? CECH.sim : null;
+        const bars = (sim && sim.bars) || [];
+        const hi = (sim && CECH.hover != null) ? CECH.hover : (bars.length ? bars.length - 1 : -1);
+        const b = hi >= 0 ? bars[hi] : null, pb = hi > 0 ? bars[hi - 1] : null;
+        const g = (typeof CECH !== 'undefined') ? CECH._geom : null;
+        const num = s => { const t = String(s || '').replace(/[^0-9.\-]/g, ''); return t === '' || t === '-' ? null : Number(t); };
+        const oo = ohlc.map(num);
+        const tvCalc = b ? ((b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0)) : 0;
+        const chgCalc = (b && pb && pb.c) ? (b.c / pb.c - 1) * 100 : null;
+        const chgTxt = head.chg || '';
+        const chgV = chgTxt ? num(chgTxt) : null;
+        const expDate = b ? (b.d && b.d.length >= 12 ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}` : `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)}`) : '';
+        const match = b ? {
+            date: head.date === expDate,
+            o: oo[0] != null && Math.abs(oo[0] - Number(b.o)) < 0.011,
+            h: oo[1] != null && Math.abs(oo[1] - Number(b.h)) < 0.011,
+            l: oo[2] != null && Math.abs(oo[2] - Number(b.l)) < 0.011,
+            c: oo[3] != null && Math.abs(oo[3] - Number(b.c)) < 0.011,
+            v: num(kv['거래량']) != null && Math.abs(num(kv['거래량']) - Number(b.v)) < 0.011,
+            tv: Math.abs((num(kv['거래대금']) || 0) - Math.round(tvCalc / 1e8)) < 0.011,
+            chg: chgCalc == null ? !chgTxt : (chgV != null && Math.abs(chgV - Number(chgCalc.toFixed(2))) < 0.011 && (chgCalc >= 0 ? chgTxt.startsWith('+') : chgTxt.startsWith('-'))),
+            tf: head.tf === (({"1m": "1분봉", "5m": "5분봉", "15m": "15분봉", "D": "일봉"})[(b && sim && (sim.tf || CECH.tf)) || 'D'] || (sim && sim.tf) || '일봉')
+        } : null;
+        return {
+            docOv: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            box: R(box), hv: R(hv), note: R(note), lines: R(lines),
+            hvParent: hv && hv.parentElement ? hv.parentElement.id : '', hvInBox: !!(box && hv && box.contains(hv)),
+            hvDisplay: hv ? getComputedStyle(hv).display : '', hvText: (hv || {}).innerText || '',
+            collapsed: hv ? hv.classList.contains('collapsed') : false,
+            panelDisp: panel ? getComputedStyle(panel).display : '', chipDisp: chip ? getComputedStyle(chip).display : '',
+            hvOverflow: hv ? (hv.scrollHeight - hv.clientHeight) : 0, hvWOverflow: hv ? (hv.scrollWidth - hv.clientWidth) : 0,
+            ohlc, kv, head, match, mkText: ((hv && hv.querySelector('.ce-hud-mk')) ? (hv.querySelector('.ce-hud-mk').innerText || '').trim() : ''),
+            ls: (() => { try { return localStorage.getItem('kisDashCeHudCollapsed'); } catch(e){ return 'ERR'; } })(),
+            bars: bars.length, hover: (typeof CECH !== 'undefined') ? CECH.hover : null, hi,
+            markers: (sim && sim.markers || []).length, markerLabels: (typeof CECH !== 'undefined' && CECH._markerLabels || []).length,
+            lineNames: (sim && sim.lines || []).map(l => l.name), linesShown: g ? (g.linesShown || []) : null,
+            chips: lines ? [...lines.querySelectorAll('.ce-chart-line')].map(x => x.dataset.celine) : [],
+            linesHidden: lines ? !!lines.hidden : null, noteHidden: note ? !!note.hidden : null,
+            noteText: note ? (note.innerText || '') : '', geomW: g ? g.W : null, rev: (typeof CECH !== 'undefined') ? CECH.rev : null,
+            ceHudKey: (typeof CE_HUD !== 'undefined') ? CE_HUD.collapsed : null };
+    })()"""
+    def _open(pg, tid):
+        pg.goto(BASE + "/", wait_until="domcontentloaded"); time.sleep(2.3)
+        pg.evaluate("""async (sid) => {
+            showPage('strategy'); showPageSub('strategy','ez');
+            await new Promise(r => { let n = 0; const iv = setInterval(() => { if (typeof SE !== 'undefined' && SE && SE.list && SE.list.length){ clearInterval(iv); r(); } else if (++n > 150){ clearInterval(iv); r(); } }, 100); });
+            if (typeof openStratEdit === 'function') await openStratEdit(sid);
+            await new Promise(r => setTimeout(r, 600));
+        }""", tid)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        try:
+            pg.wait_for_function("typeof CEX !== 'undefined' && !CEX.busy", timeout=8000)
+        except Exception:
+            pass
+        time.sleep(0.5)
+    def _chart_xy(pg, frac=0.72, fy=0.5):
+        return pg.evaluate("""(f) => {
+            const cv = document.getElementById('ceChart'), g = CECH._geom;
+            const r = cv.getBoundingClientRect();
+            const iL = Math.max(0, Math.min(g.N - 1, Math.floor(g.N * f.frac)));
+            return {x: r.left + g.PL + g.slot * (iL + 0.5), y: r.top + g.PT + g.plotH * 0.5, iL: iL, boxL: r.left, boxT: r.top, boxW: r.width, boxH: r.height};
+        }""", {"frac": frac})
+    orig = None
+    TID = "swing_breakout"
+    pg = None
+    try:
+        meta = jreq("/api/settings")[1]
+        orig = json.loads(json.dumps(meta.get("strategies") or []))
+        strats = json.loads(json.dumps(orig))
+        tgt = next((x for x in strats if x.get("id") == TID), None) or next((x for x in strats if isinstance(x.get("rule_conditions"), dict)), None)
+        if not tgt:
+            print("  SKIP  조건식 있는 전략이 없습니다"); return
+        TID = tgt["id"]
+        if not isinstance(tgt.get("rule_conditions"), dict): tgt["rule_conditions"] = {}
+        tgt["side"] = "buy"
+        tgt["rule_conditions"]["buy"] = {"rows": [
+            _ezrow("A", _lref("close"), "gt", _rref("bb_lower", params={"period": 10, "stdDev": 1})),
+        ], "expr": ""}
+        tgt["rule_conditions"]["sell"] = {"rows": [
+            _ezrow("B", _lref("close", tf="1m"), "gte", {"kind": "value", "value": 0, "unit": "원"}),
+        ], "expr": ""}
+        jreq("/api/settings", {"strategies": strats, "strategy_id": TID})
+        pg = browser.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        _open(pg, TID)
+        s0 = pg.evaluate(SNAP)
+        m0 = s0.get("match") or {}
+        ov_ok = (lambda s: s["box"] and s["hv"] and s["hv"]["l"] >= s["box"]["l"] - 1 and s["hv"]["t"] >= s["box"]["t"] - 1
+                 and s["hv"]["r"] <= s["box"]["r"] + 1 and s["hv"]["b"] <= s["box"]["b"] + 1
+                 and (s["noteHidden"] or not s["note"] or s["hv"]["t"] >= s["note"]["b"] - 1)
+                 and (s["linesHidden"] or not s["lines"] or s["hv"]["t"] >= s["lines"]["b"] - 1))
+        check("#8988·#8990 실화면 기본 — 캔들 정보 HUD가 타점 차트 상자 좌측 상단에 펼침 상태로 있고 호버 없는 기본값은 마지막 캔들: 시·고·저·종·등락률·거래량·거래대금이 시뮬레이션 마지막 봉과 일치 · 지표 범례·1분봉 안내와 겹침 0 · 가로 넘침 0",
+              s0["bars"] > 0 and s0["hvInBox"] and s0["hvParent"] == "ceChartBox" and s0["hvDisplay"] != "none"
+              and (not s0["collapsed"]) and s0["panelDisp"] != "none" and s0["chipDisp"] == "none"
+              and all(m0.get(k) for k in ("date", "o", "h", "l", "c", "v", "tv", "chg", "tf"))
+              and len(s0["ohlc"]) == 4 and ("거래량" in s0["kv"]) and ("거래대금" in s0["kv"])
+              and ("캔들 정보" in s0["hvText"] or "거래량" in s0["hvText"])
+              and ov_ok(s0) and s0["hvOverflow"] <= 1 and s0["hvWOverflow"] <= 1 and s0["docOv"] == 0 and not errors,
+              str({k: s0[k] for k in ("bars", "hvParent", "hvInBox", "hv", "box", "ohlc", "kv", "head", "match", "note", "noteHidden", "linesHidden", "hvOverflow", "docOv")})[:420])
+        check("#8988 회귀 없음 기본 — 기존 타점차트 그대로: 지표선(BB(10,1) 하단) 칩·선 표시 · 매수/매도 타점 마커 존재 · '1분봉' 안내 문구 표시 · 차트 계산 rev>0", 
+              s0["linesHidden"] is False and ("BB(10,1) 하단" in s0["chips"]) and ("BB(10,1) 하단" in s0["lineNames"])
+              and s0["linesShown"] and ("BB(10,1) 하단" in s0["linesShown"])
+              and s0["markers"] > 0
+              and s0["noteHidden"] is False and ("1분봉" in s0["noteText"])
+              and (s0["rev"] or 0) > 0 and s0["geomW"] and s0["box"] and abs(s0["geomW"] - (s0["box"]["w"] - 2)) <= 3,
+              str({k: s0[k] for k in ("chips", "lineNames", "linesShown", "markers", "markerLabels", "noteHidden", "noteText", "rev", "geomW")})[:360])
+        # ---- 호버: 호버한 봉으로 OHLC·등락률·거래량·대금 갱신
+        pt = _chart_xy(pg)
+        pg.mouse.move(pt["x"], pt["y"]); time.sleep(0.6)
+        s1 = pg.evaluate(SNAP)
+        m1 = s1.get("match") or {}
+        check("#8988 호버 갱신 — 마우스를 올린 봉(기본 마지막 캔들과 다른 봉) 기준으로 HUD의 시·고·저·종·등락률·거래량·거래대금이 그 봉 값과 일치하게 바뀜 · HUD는 차트 상자 좌측 상단 유지 · 넘침 0",
+              s1["hover"] is not None and s1["hover"] != (s0["bars"] - 1) and s1["hi"] == s1["hover"]
+              and all(m1.get(k) for k in ("o", "h", "l", "c", "v", "tv", "chg"))
+              and s1["hvText"] != s0["hvText"] and s1["hvInBox"] and ov_ok(s1)
+              and s1["hvOverflow"] <= 1 and s1["hvWOverflow"] <= 1 and not errors,
+              str({k: s1[k] for k in ("hover", "hi", "ohlc", "kv", "head", "match", "hvText")})[:360] + " | " + str(s1["hvText"][:80]))
+        # ---- 매수 마커 봉 호버: 마커 자리 문구 표시(기존 타점 마커 회귀 없음)
+        mkpt = pg.evaluate("""(() => {
+            const g = CECH._geom, ms = (CECH.sim.markers || []).filter(m => m.side === 'buy' && m.i >= g.vs && m.i < g.vs + g.N);
+            if (!ms.length) return null;
+            const m = ms[ms.length - 1], r = document.getElementById('ceChart').getBoundingClientRect();
+            return {x: r.left + g.PL + g.slot * (m.i - g.vs + 0.5), y: r.top + g.PT + g.plotH * 0.5, i: m.i};
+        })()""")
+        if mkpt:
+            pg.mouse.move(mkpt["x"], mkpt["y"]); time.sleep(0.6)
+            sm = pg.evaluate(SNAP)
+            check("#8988 매수 마커 봉 호버 — 타점 마커가 있는 봉에 마우스를 올리면 HUD에 '> 매수 자리' 문구가 뜨고 캔들 정보도 그 봉 값",
+                  sm["hover"] == mkpt["i"] and ("> 매수 자리" in sm["mkText"]) and all((sm.get("match") or {}).get(k) for k in ("o", "h", "l", "c")),
+                  str({k: sm[k] for k in ("hover", "mkText", "match")})[:240])
+        else:
+            check("#8988 매수 마커 봉 호버 — 화면 안에 매수 마커가 있어 호버 확인", False, "visible buy marker 0")
+        # ---- 호버 이탈: 기본(마지막 캔들)으로 복귀
+        pg.mouse.move(4, 4); time.sleep(0.5)
+        s2 = pg.evaluate(SNAP)
+        m2 = s2.get("match") or {}
+        check("#8988 호버 이탈 — 마우스가 차트를 벗어나면 HUD가 사라지지 않고 기본(마지막 캔들) 값으로 돌아옴 · HUD 표시 유지 · 차트 상자 안",
+              s2["hover"] is None and s2["hvDisplay"] != "none" and s2["hvText"] == s0["hvText"]
+              and all(m2.get(k) for k in ("o", "h", "l", "c", "v", "tv", "chg")) and s2["hvInBox"] and not errors,
+              str({k: s2[k] for k in ("hover", "hvDisplay", "hi", "match")})[:260])
+        # ---- 접기: 본문 숨김 · 작은 '캔들 정보 ▸' 칩만 남음 · 상태 저장
+        pg.click("#ceHudToggle"); time.sleep(0.45)
+        s3 = pg.evaluate(SNAP)
+        check("#8988 접기 — 헤더 − 버튼 클릭 시 본문(.ce-hud-panel) 숨김 · 아주 작은 '캔들 정보 ▸' 칩/버튼만 남음 · localStorage(kisDashCeHudCollapsed)=1 · 차트 상자 크기·캔버스 폭 그대로 · 위치는 차트 좌측 상단 유지",
+              s3["collapsed"] and s3["panelDisp"] == "none" and s3["chipDisp"] == "inline-flex"
+              and s3["hvText"].strip() == "캔들 정보 ▸" and s3["ls"] == "1" and s3["ceHudKey"] is True
+              and s3["hv"] and s3["hv"]["w"] < 120 and s3["hv"]["h"] <= 30
+              and s3["hvInBox"] and s3["box"] == s0["box"] and s3["geomW"] == s0["geomW"]
+              and s3["docOv"] == 0 and not errors,
+              str({k: s3[k] for k in ("collapsed", "panelDisp", "chipDisp", "hvText", "ls", "hv", "box", "geomW")})[:320])
+        # 접힘 상태에서도 차트 호버는 그대로 동작(포인터 통과)하고 HUD는 칩만 남는다
+        pt2 = _chart_xy(pg, 0.5)
+        pg.mouse.move(pt2["x"], pt2["y"]); time.sleep(0.5)
+        s3b = pg.evaluate(SNAP)
+        check("#8988 접힘 중 호버 — 작은 칩은 차트 호버를 막지 않고(호버 봉 갱신) 칩 표시 그대로",
+              s3b["hover"] is not None and s3b["collapsed"] and s3b["hvText"].strip() == "캔들 정보 ▸" and s3b["chipDisp"] == "inline-flex" and not errors,
+              str({k: s3b[k] for k in ("hover", "collapsed", "hvText", "chipDisp")})[:220])
+        pg.mouse.move(4, 4); time.sleep(0.4)
+        # ---- 펼치기: 칩 클릭으로 본문 복원 · 상태 저장
+        pg.click("#ceHudChip"); time.sleep(0.45)
+        s4 = pg.evaluate(SNAP)
+        m4 = s4.get("match") or {}
+        check("#8988 펼치기 — '캔들 정보 ▸' 칩 클릭 시 본문 복원(시·고·저·종·거래량·등락률 다시 표시) · 칩 숨김 · localStorage=0 · 기본 마지막 캔들 값 일치",
+              (not s4["collapsed"]) and s4["panelDisp"] != "none" and s4["chipDisp"] == "none"
+              and s4["ls"] == "0" and s4["ceHudKey"] is False and s4["hvDisplay"] != "none"
+              and all(m4.get(k) for k in ("o", "h", "l", "c", "v", "tv", "chg")) and s4["hvText"] == s0["hvText"]
+              and ov_ok(s4) and not errors,
+              str({k: s4[k] for k in ("collapsed", "panelDisp", "chipDisp", "ls", "hvText", "match")})[:300])
+        # ---- 새로고침 유지: 접어 둔 상태로 다시 열면 접힘 유지(칩만) → 칩으로 펼치면 복원
+        pg.click("#ceHudToggle"); time.sleep(0.4)
+        s5a = pg.evaluate(SNAP)
+        pg.reload(wait_until="domcontentloaded"); time.sleep(2.4)
+        pg.evaluate("""async (sid) => {
+            showPage('strategy'); showPageSub('strategy','ez');
+            await new Promise(r => { let n = 0; const iv = setInterval(() => { if (typeof SE !== 'undefined' && SE && SE.list && SE.list.length){ clearInterval(iv); r(); } else if (++n > 150){ clearInterval(iv); r(); } }, 100); });
+            if (typeof openStratEdit === 'function') await openStratEdit(sid);
+            await new Promise(r => setTimeout(r, 600));
+        }""", TID)
+        pg.wait_for_function("typeof CECH !== 'undefined' && CECH.sim && CECH.sim.bars && CECH.sim.bars.length > 0", timeout=25000)
+        time.sleep(0.5)
+        s5 = pg.evaluate(SNAP)
+        check("#8988 상태 유지 — 접은 채로 새로고침하면 다시 열어도 접힘 상태 유지: localStorage=1 · 본문 숨김 · '캔들 정보 ▸' 칩만 · 차트 상자 안",
+              s5a["ls"] == "1" and s5["ls"] == "1" and s5["collapsed"] and s5["panelDisp"] == "none"
+              and s5["chipDisp"] == "inline-flex" and s5["hvText"].strip() == "캔들 정보 ▸" and s5["hvInBox"] and not errors,
+              str({k: s5[k] for k in ("collapsed", "panelDisp", "chipDisp", "hvText", "ls", "hvInBox")})[:260])
+        pg.click("#ceHudChip"); time.sleep(0.45)
+        s6 = pg.evaluate(SNAP)
+        m6 = s6.get("match") or {}
+        check("#8988 새로고침 뒤 펼치기 + 회귀 없음 — 칩 클릭으로 펼침 복원(localStorage=0 · 마지막 캔들 값 일치) · 지표선 칩 BB(10,1) 하단·매수 마커·'1분봉' 안내 그대로 · 페이지 오류 0",
+              (not s6["collapsed"]) and s6["panelDisp"] != "none" and s6["ls"] == "0"
+              and all(m6.get(k) for k in ("o", "h", "l", "c", "v", "tv", "chg"))
+              and s6["linesHidden"] is False and ("BB(10,1) 하단" in s6["chips"]) and ("BB(10,1) 하단" in s6["linesShown"])
+              and s6["markers"] > 0 and s6["noteHidden"] is False and ("1분봉" in s6["noteText"])
+              and s6["hvText"] == s0["hvText"] and ov_ok(s6) and s6["docOv"] == 0 and not errors,
+              str({k: s6[k] for k in ("collapsed", "panelDisp", "ls", "match", "chips", "linesShown", "markers", "markerLabels", "noteText")})[:360])
+        pg.screenshot(path=os.path.join(WORK, "editor_hud_8988_expanded.png"))
+        pg.click("#ceHudToggle"); time.sleep(0.4)
+        pg.screenshot(path=os.path.join(WORK, "editor_hud_8988_collapsed.png"))
+        pg.click("#ceHudChip"); time.sleep(0.3)
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #8988 타점차트 캔들 정보 HUD 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if pg: pg.close()
+        except Exception: pass
+        try:
+            browser.close()
+        except Exception: pass
+        try:
+            p.stop()
+        except Exception: pass
+        try:
+            if orig is not None:
+                jreq("/api/settings", {"strategies": orig, "strategy_id": TID})
         except Exception: pass
 
 
@@ -17396,6 +17659,7 @@ def main():
         t_cond_2row_sketch_3178_ui()
         t_cond_2row_legacy_3489_ui()
         t_cond_layout_3995_ui()
+        t_editor_candle_hud_8988_ui()
         t_cond_autosell_4111_ui()
         t_health_autoreload_2473_ui()
         t_server_switches_2644_ui()

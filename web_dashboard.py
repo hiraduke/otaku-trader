@@ -14025,8 +14025,6 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
               <div class="ce-ex-list" id="ceExList"></div>
               <div class="ce-ex-foot"><span id="ceExFoot">봉을 받은 0종목에서 찾음</span></div>
             </div>
-            <!-- #6403 대표님 att 1168 캔들 호버 정보창 — 타점 차트 좌측 상단(캔들 가림)에서 우측 수식 패널의 '찾은 예시' 아래 빈 공간으로 이동 · 좁은 화면(≤1400px)에서는 JS(ceSyncHoverHost)가 차트 상자 안 오버레이로 되돌린다 -->
-            <div class="ce-chart-hover" id="ceChartHover"></div>
           </div>
           <div class="ce-chart" id="ceChartWrap" aria-label="타점 미리보기 차트">
             <div class="ce-chart-bar">
@@ -14051,7 +14049,8 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
             <div class="ce-chart-note" id="ceChartNote" hidden></div>
             <!-- #5553·#5566 att 971 — 조건식이 쓰는 지표선 표시/해제 칩 (선이 없으면 숨김) -->
             <div class="ce-chart-lines" id="ceChartLines" hidden></div>
-            <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas></div>
+            <!-- #8988·#8990 대표님 지시 — 타점 차트 좌측 상단 캔들 정보 HUD(메인 차트와 같은 톤 · 호버 캔들 기준, 기본 마지막 캔들 · 접기/펼치기 상태 유지) -->
+            <div class="ce-chart-box" id="ceChartBox"><canvas id="ceChart"></canvas><div class="ce-chart-hover" id="ceChartHover" aria-label="캔들 정보"></div></div>
           </div><!-- /ceChartWrap -->
           </div><!-- /ceEz3 -->
           <div class="se-err" id="ceError" hidden></div>
@@ -15579,17 +15578,36 @@ table.dt td .sb.sb-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;wh
 .ce-line-pop label{display:inline-flex;align-items:center;gap:3px;color:#9fb4cc}
 .ce-line-pop select,.ce-line-pop input[type=color]{height:20px;border:1px solid #2c3948;border-radius:3px;background:#0d1218;color:#dbe7f5;font-size:11px;padding:0 2px}
 .ce-line-pop input[type=color]{width:26px;padding:0;cursor:pointer}
-.ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(640px,calc(100% - 16px));max-height:calc(100% - 16px);padding:3px 8px;font-size:10.5px;color:#8b929b;border:1px solid #35506e;border-radius:6px;background:rgba(20,24,29,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none}
-.ce-chart-hover b{color:#cbd5e1}
+/* #8988·#8990 전략편집 타점차트 좌측 상단 캔들 정보 HUD — 메인 차트(#2941·#4946)와 같은 반투명 톤 · 호버 캔들 기준(기본 마지막 캔들) · 접기/펼치기 상태 유지 */
+.ce-chart-hover{position:absolute;left:8px;top:8px;z-index:5;max-width:min(440px,calc(100% - 16px));max-height:calc(100% - 16px);padding:5px 8px 6px;font-size:11px;color:#8b929b;border:1px solid rgba(160,180,210,.32);border-radius:6px;background:rgba(20,24,29,.94);box-shadow:0 4px 14px rgba(0,0,0,.45);line-height:1.45;overflow-y:auto;pointer-events:none;box-sizing:border-box}
+.ce-chart-hover .ce-hud-chip,.ce-chart-hover .ce-hud-toggle{pointer-events:auto}
+.ce-chart-hover b{color:#e6edf5}
 .ce-chart-hover .row{display:block}
 .ce-chart-hover .ok{color:#8fe3b8}.ce-chart-hover .no{color:#ffb3bd}
-/* #3564 하단 안내줄 제거 — 봉 호버 정보가 없을 때는 줄 자체를 감춘다(호버 시에만 표시) */
+.ce-chart-hover .ce-hud-h{display:flex;align-items:baseline;gap:6px;padding-bottom:3px;margin-bottom:3px;border-bottom:1px solid rgba(160,180,210,.18);color:#e7ecf2;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ce-chart-hover .ce-hud-h b{color:#f8fafc;font-weight:600}
+.ce-chart-hover .ce-hud-h .tf{color:#8b98a8;font-size:11px}
+.ce-chart-hover .ce-hud-h .chg{margin-left:auto;font-family:ui-monospace,Menlo,monospace;font-size:11.5px}
+.ce-chart-hover .ce-hud-h .chg.up{color:#ff7a86}
+.ce-chart-hover .ce-hud-h .chg.down{color:#6ea8ff}
+.ce-chart-hover .ce-hud-toggle{flex:0 0 auto;align-self:center;width:16px;height:16px;min-height:0;padding:0;margin:0 0 0 2px;display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(160,180,210,.3);border-radius:3px;background:rgba(255,255,255,.04);color:#9fb0c3;font-size:12px;font-weight:700;line-height:1;cursor:pointer;font-family:ui-monospace,Menlo,monospace}
+.ce-chart-hover .ce-hud-toggle:hover,.ce-chart-hover .ce-hud-toggle:focus-visible{background:#2a3a4d;color:#fff;border-color:#4a5f78}
+.ce-chart-hover .ce-hud-ohlc{display:grid;grid-template-columns:1fr 1fr;gap:0 8px;padding-bottom:2px}
+.ce-chart-hover .ce-hud-ohlc span{display:flex;justify-content:space-between;gap:5px;white-space:nowrap}
+.ce-chart-hover .ce-hud-ohlc .k,.ce-chart-hover .ce-hud-r .k{font-style:normal;color:#8b98a8;font-size:11px;margin:0}
+.ce-chart-hover .ce-hud-ohlc .v,.ce-chart-hover .ce-hud-r .v{color:#e6edf5;font-family:ui-monospace,Menlo,monospace;font-size:11px}
+.ce-chart-hover .ce-hud-r{display:flex;align-items:center;gap:5px;white-space:nowrap;line-height:1.5;font-size:11px}
+.ce-chart-hover .ce-hud-r .v{margin-left:auto}
+.ce-chart-hover .ce-hud-mk{display:block;margin-bottom:2px;font-weight:500;font-size:11px}
+.ce-chart-hover .ce-cond-row{margin-top:2px}
+.ce-chart-hover .ce-hud-chip{display:none;align-items:center;gap:3px;height:20px;padding:0 7px;border:1px solid rgba(160,180,210,.32);border-radius:4px;background:rgba(20,24,29,.94);color:#c3cad4;font-size:10.5px;line-height:1;cursor:pointer;white-space:nowrap;font-family:inherit}
+.ce-chart-hover .ce-hud-chip:hover,.ce-chart-hover .ce-hud-chip:focus-visible{background:#22303f;color:#fff;border-color:#4a5f78}
+.ce-chart-hover.collapsed{padding:0;border:0;background:transparent;box-shadow:none;overflow:visible;max-width:none}
+.ce-chart-hover.collapsed .ce-hud-chip{display:inline-flex}
+.ce-chart-hover.collapsed .ce-hud-panel{display:none}
+/* #3564 하단 안내줄 제거 — 봉 정보가 없을 때는 줄 자체를 감춘다 */
 .ce-chart-hover:empty{display:none}
 .ce-chart-hover:has(.ph-hint){display:none}
-/* #6403 대표님 att 1168 — 타점 차트 호버 정보창을 차트 좌측 상단(캔들 가림)에서 우측 수식 패널의 '찾은 예시' 아래 빈 공간으로 이동 · 호버 중에만 흐름에 나타나고(비어 있으면 :empty 로 숨김) 차트는 건드리지 않는다 · 선 높이는 1440×900 에서도 조건 9줄이 스크롤 없이 들어가게 조금 줄인다 */
-.ce-ez3 > .ce-ez3-formula > .ce-chart-hover{position:static;left:auto;top:auto;flex:0 0 auto;min-height:0;align-self:stretch;max-width:calc(100% - 16px);max-height:none;margin:0 8px 6px;padding:2px 8px;background:#0e141c;box-shadow:none;line-height:1.35}
-.ce-ez3 > .ce-ez3-formula > .ce-chart-hover .ce-cond-it{line-height:1.35}
-.ce-ez3 > .ce-ez3-formula:has(> .ce-chart-hover:not(:empty)) > .ce-ex-card{margin-bottom:0}
 /* #3564 조건 카드 컴팩트 — 머리줄(그립·[A]·켜짐·×)을 카드 오른쪽 위로 겹치고 2단 입력줄 높이를 19px 로 줄여 1440×900 에서도 A~E 5줄과 확장된 타점 차트가 함께 보이게 한다 */
 /* #3564 레거시 A~E 카드는 열 폭을 고정(항목 1fr·값 72px·연산자 66px)해 폰트가 달라도 5장 열 좌표·폭이 정확히 같게 유지한다 */
 .ce-2grid.ce-leg2{grid-template-columns:14px 68px 52px minmax(110px,1fr) 30px 72px 66px;max-width:560px}
@@ -25378,7 +25396,7 @@ function bindSimChartEvents(cv, box, info, S, opts){
       if (cv && Math.abs((cv.clientHeight || 0) - box.clientHeight) > 2) draw();
     }
   });
-  cv.addEventListener("mouseleave", () => { S.hover = null; S.hoverY = null; if (S._drag){ S._drag = null; S.selBox = null; cv.style.cursor = "crosshair"; } info.innerHTML = hint; draw(); });
+  cv.addEventListener("mouseleave", () => { S.hover = null; S.hoverY = null; if (S._drag){ S._drag = null; S.selBox = null; cv.style.cursor = "crosshair"; } if (typeof opts.onLeave === "function"){ try { opts.onLeave(); } catch(e){} } else if (info){ info.innerHTML = hint; } draw(); });
   /* v2.0.4 (1번): 시뮬레이션 차트도 메인 차트와 동일 — 휠 = 좌우 날짜 이동 · 좌클릭 드래그 = 커서 중심 확대/축소
      · 우측 가격축 상하 드래그 = 세로 폭 · 최신 끝에서 실시간 추종 복귀 */
   cv.addEventListener("wheel", ev => {
@@ -25551,6 +25569,7 @@ function ceGoMatch(dir){
   }
   CECH.hover = m.i;
   cePaintMatchNav();
+  try { ceHudDefault(); } catch(e){}
   drawCeChart();
 }
 function cePaintExamples(){
@@ -25641,18 +25660,46 @@ function cePickExample(code){
 function ceChartTfLabel(t){ return (({"1m": "1분봉", "5m": "5분봉", "15m": "15분봉", "D": "일봉"})[t] || t || "일봉"); }
 function ceChartInds(){ try { return prevInds(); } catch(e){ return []; } }
 function ceChartHint(){ return ""; }
+/* #8988·#8990 전략편집 타점차트 캔들 정보 HUD — 메인 차트(#2941·#4946)와 같은 톤으로 좌측 상단 고정 · 호버 캔들 기준(기본 마지막 캔들) · 접기/펼치기 상태는 localStorage(kisDashCeHudCollapsed)에 유지 */
+const CE_HUD = {KEY: "kisDashCeHudCollapsed", collapsed: false};
+try { CE_HUD.collapsed = localStorage.getItem(CE_HUD.KEY) === "1"; } catch(e){}
+function ceHudSync(){
+  const hv = $("ceChartHover"); if (!hv) return;
+  hv.classList.toggle("collapsed", !!CE_HUD.collapsed);
+  hv.setAttribute("data-collapsed", CE_HUD.collapsed ? "1" : "0");
+}
+function ceHudSetCollapsed(v, save){
+  CE_HUD.collapsed = !!v;
+  if (save){ try { localStorage.setItem(CE_HUD.KEY, CE_HUD.collapsed ? "1" : "0"); } catch(e){} }
+  ceHudSync();
+}
+function ceHudPaint(r, b, idx){
+  const hv = $("ceChartHover"); if (!hv) return;
+  if (!r || !r.bars || !r.bars.length || !b){ hv.innerHTML = ""; hv.hidden = true; hv.classList.remove("collapsed"); return; }
+  hv.hidden = false;
+  hv.innerHTML = ceChartHoverHtml(r, b, idx);
+  ceHudSync();
+}
+/* 호버가 없을 때는 기본으로 마지막(가장 최근) 캔들 정보를 보여 준다 */
+function ceHudDefault(){
+  const r = CECH.sim; const hv = $("ceChartHover"); if (!hv) return;
+  if (!r || !r.bars || !r.bars.length){ hv.innerHTML = ""; hv.hidden = true; return; }
+  const idx = (CECH.hover != null && CECH.hover >= 0 && CECH.hover < r.bars.length) ? CECH.hover : r.bars.length - 1;
+  ceHudPaint(r, r.bars[idx], idx);
+}
 function ceChartHoverHtml(r, b, idx){
   const prev = r.bars[idx - 1];
   const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
   const dd = b.d && b.d.length >= 12
     ? `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)} ${b.d.slice(8,10)}:${b.d.slice(10,12)}`
     : `${b.d.slice(0,4)}-${b.d.slice(4,6)}-${b.d.slice(6,8)}`;
+  const tfLbl = ceChartTfLabel(r.tf || CECH.tf);
   const fmt = v => v == null ? "—" : Number(v).toLocaleString("ko-KR", {maximumFractionDigits: 2});
   const tv = (b.t != null && isFinite(b.t)) ? Number(b.t) : (Number(b.c) || 0) * (Number(b.v) || 0);
   const mk = (r.markers || []).find(m => m.i === idx);
   const mkLoss = (mk && mk.side === "sell" && mk.pnl_pct != null && Number(mk.pnl_pct) < 0);   // #6534 메인 차트 꺾쇠 기준과 같은 색·문구
   const mkCol = mk ? (mk.side === "buy" ? "#f1f5f9" : (mkLoss ? "#5c9dff" : "#ef4444")) : "";
-  const mkRow = mk ? `<div class="row" style="color:${mkCol}">` +
+  const mkRow = mk ? `<div class="row ce-hud-mk" style="color:${mkCol}">` +
       `${mk.side === "buy" ? "&gt; 매수 자리" : (mkLoss ? "&lt; 손절 자리" : "&lt; 익절 자리")} <b>${fmt(mk.price)}원</b>` +
       (mk.side === "sell" && mk.pnl_pct != null ? ` · ${mk.pnl_pct >= 0 ? "+" : ""}${Number(mk.pnl_pct).toFixed(2)}%` : "") + `</div>` : "";
   /* #4622: 조건식을 한 문장으로 잇지 않고 헤더 1줄 + 각 [A]/[B]/[C]/[D] 항목을 1줄 1조건으로 줄바꿈·들여쓰기한다 */
@@ -25660,8 +25707,22 @@ function ceChartHoverHtml(r, b, idx){
     ? `<div class="row ce-cond-row"><div class="ce-cond-head"><b>${label}</b> <span class="${okAll ? "ok" : "no"}">${okAll ? "O 만족" : "X 불만족"}</span></div>` +
       items.map(it => `<div class="ce-cond-it"><span class="${it.ok ? "ok" : "no"}">[${esc(it.id)}] ${it.ok ? "O" : "X"}</span> ${esc(String(it.text))}</div>`).join("") + `</div>`
     : "";
-  return mkRow + `<div class="row"><b>${dd}</b> ${chg == null ? "" : `<span style="color:${chg >= 0 ? "#d4909c" : "#9db2c8"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`} · 시 <b>${fmt(b.o)}</b> 고 <b>${fmt(b.h)}</b> 저 <b>${fmt(b.l)}</b> 종 <b>${fmt(b.c)}</b> · 거래량 ${fmt(b.v)} · 대금 <b>${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</b></div>` +
-    condRow("매수 조건", b.buy, b.buy_ok) + condRow("매도 조건", b.sell, b.sell_ok);
+  const chgHtml = chg == null ? "" : `<span class="chg ${chg >= 0 ? "up" : "down"}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>`;
+  return `<button type="button" class="ce-hud-chip" id="ceHudChip" title="캔들 정보 펼치기" aria-label="캔들 정보 펼치기" aria-expanded="false">캔들 정보 ▸</button>` +
+    `<div class="ce-hud-panel">` +
+      `<div class="ce-hud-h"><b>${esc(dd)}</b><span class="tf">${esc(tfLbl)}</span>${chgHtml}<button type="button" class="ce-hud-toggle" id="ceHudToggle" title="캔들 정보 접기" aria-label="캔들 정보 접기" aria-expanded="true">−</button></div>` +
+      `<div class="ce-hud-body">` +
+        `<div class="ce-hud-ohlc">` +
+          `<span><i class="k">시</i><b class="v">${fmt(b.o)}</b></span>` +
+          `<span><i class="k">고</i><b class="v">${fmt(b.h)}</b></span>` +
+          `<span><i class="k">저</i><b class="v">${fmt(b.l)}</b></span>` +
+          `<span><i class="k">종</i><b class="v">${fmt(b.c)}</b></span>` +
+        `</div>` +
+        `<div class="ce-hud-r"><span class="k">거래량</span><span class="v">${fmt(b.v)}</span></div>` +
+        `<div class="ce-hud-r"><span class="k">거래대금</span><span class="v">${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</span></div>` +
+        mkRow + condRow("매수 조건", b.buy, b.buy_ok) + condRow("매도 조건", b.sell, b.sell_ok) +
+      `</div>` +
+    `</div>`;
 }
 /* #6437: 타점 차트 상태줄 옆 1분봉 수집 기준 안내 — 제목(title) 툴팁에 4가지 수집 기준을 함께 보여 준다 */
 const CE_MTF_POLICY = "1분봉 수집 기준 — 네이버 공개 시세 최근 약 6거래일 · 한투 당일 최대 400봉 · 받은 날부터 누적 보관(자동 삭제 없음) · 과거 수개월 전 봉은 재수집 불가";
@@ -25905,6 +25966,7 @@ async function ceRunChart(){
     clearTimeout(CECH.timer); CECH.seq++; CECH.sim = null; CECH.view = null; CECH.hover = null;
     ceChartStatus("", "");
     try { cePaintChartLines(); } catch(e){}
+    try { ceHudDefault(); } catch(e){}
     try { drawCeChart(); } catch(e){}
     return;
   }
@@ -25946,12 +26008,14 @@ async function ceRunChart(){
     const mtfNote = (r.data_notes && r.data_notes.mtf) ? String(r.data_notes.mtf) : "";
     ceChartStatus(`${r.name || code} · ${ceChartTfLabel(r.tf || CECH.tf)} ${(r.bars || []).length}봉 · > 매수 ${nb} · 매도 ${ns}` + (ns ? ` (< 익절 ${nProf} · < 손절 ${nLoss})` : "") + ` · 거래 ${stt.trades || 0}건` + (stt.trades ? ` (승률 ${Number(stt.win_rate || 0).toFixed(1)}%)` : ""), "", mtfNote);
     try { cePaintChartLines(); } catch(e){}
+    try { ceHudDefault(); } catch(e){}
     drawCeChart();
   } catch(e){
     if (seq !== CECH.seq) return;
     CECH.sim = null;
     ceChartStatus("타점 계산 오류: " + String((e && e.message) || e), "err");
     try { cePaintChartLines(); } catch(e){}
+    try { ceHudDefault(); } catch(e){}
     drawCeChart();
   }
 }
@@ -25959,21 +26023,24 @@ function ceScheduleChart(ms){
   clearTimeout(CECH.timer);
   CECH.timer = setTimeout(() => { try { ceRunChart(); } catch(e){} }, ms == null ? 320 : ms);
 }
-/* #6403 호버 정보창 자리 — 넓은 화면(>1400px)에서는 우측 수식 패널의 '찾은 예시' 아래, 좁은 화면(≤1400px, 한 열 스택)에서는 예전처럼 타점 차트 상자 안 좌측 상단 오버레이 */
-function ceSyncHoverHost(){
-  const hv = $("ceChartHover"), box = $("ceChartBox"), foot = $("ceEzFoot");
-  if (!hv || !box || !foot) return;
-  const narrow = !!(window.matchMedia && window.matchMedia("(max-width:1400px)").matches);
-  const host = narrow ? box : foot;
-  if (hv.parentElement !== host || (host === foot && foot.lastElementChild !== hv)) host.appendChild(hv);
-}
+/* #8988·#8990 캔들 정보 HUD는 항상 타점 차트 상자(#ceChartBox) 좌측 상단 오버레이 — 호버 캔들 기준, 호버가 없으면 기본은 마지막 캔들 */
 (function initCeChartEvents(){
   const cv = $("ceChart"), info = $("ceChartHover"), box = $("ceChartBox");
   if (!cv || !box || !info) return;
-  ceSyncHoverHost();
+  ceHudSync();
+  info.addEventListener("click", ev => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest(".ce-hud-chip, .ce-hud-toggle") : null;
+    if (!btn) return;
+    ev.preventDefault(); ev.stopPropagation();
+    ceHudSetCollapsed(!CE_HUD.collapsed, true);
+  });
+  info.addEventListener("mousedown", ev => {
+    if (ev.target && ev.target.closest && ev.target.closest(".ce-hud-chip, .ce-hud-toggle")) ev.stopPropagation();
+  });
   cv.style.cursor = "crosshair";
   bindSimChartEvents(cv, box, info, CECH, {
     draw: drawCeChart, hint: ceChartHint(), hoverHtml: ceChartHoverHtml,
+    onLeave: () => ceHudDefault(),
     resize: () => {
       if (!SE.finderMode && !(SE.open && SE.tab === "cond" && !($("stratEditMask") || {}).hidden)) return false;
       try { ceFitChart(); } catch(e){}
@@ -26000,7 +26067,7 @@ function ceSyncHoverHost(){
     const b = ev.target && ev.target.closest ? ev.target.closest("[data-excode]") : null;
     if (b) cePickExample(b.dataset.excode);
   });
-  window.addEventListener("resize", () => { try { ceSyncHoverHost(); } catch(e){} try { ceScheduleAlign(); } catch(e){} });
+  window.addEventListener("resize", () => { try { ceHudSync(); } catch(e){} try { ceScheduleAlign(); } catch(e){} });
 })();
 
 async function populatePrevSymbols(){
@@ -32918,7 +32985,6 @@ function sfEnsurePreviewBox(){
   box.id = "sfPrevBox"; box.className = "sf-prevbox";
   box.innerHTML = `<div class="ce-formula-h"><span>미리보기</span><span class="preview-side" id="cePreviewSide"></span></div><div id="ceSentence"></div>`;
   foot.appendChild(box);
-  try { ceSyncHoverHost(); } catch(e){}   /* #6403 호버 정보창은 이 열의 맨 아래에 둔다 */
 }
 function sfOpenEditor(mode){
   let data;
