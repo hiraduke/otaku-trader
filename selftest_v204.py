@@ -13049,6 +13049,42 @@ def t_editor_candle_hud_8988_ui():
               and s6["markers"] > 0 and s6["noteHidden"] is False and ("1분봉" in s6["noteText"])
               and s6["hvText"] == s0["hvText"] and ov_ok(s6) and s6["docOv"] == 0 and not errors,
               str({k: s6[k] for k in ("collapsed", "panelDisp", "ls", "match", "chips", "linesShown", "markers", "markerLabels", "noteText")})[:360])
+        # ---- #9166~#9170 대표님 지시: 캔들 정보 HUD 조건 O/X 줄은 지금 편집 중인 면만 — 매수편집엔 매수 조건만, 매도편집엔 매도 조건만
+        def _hud_side_probe(pgx):
+            return pgx.evaluate(r"""(() => {
+                const hv = document.getElementById('ceChartHover');
+                const rows = hv ? [...hv.querySelectorAll('.ce-cond-row')] : [];
+                return {side: (SE.selCond && SE.selCond.side) || '', hudSide: (typeof ceHudSide === 'function') ? ceHudSide() : '',
+                        nRows: rows.length,
+                        heads: rows.map(r => ((r.querySelector('.ce-cond-head') || {}).innerText || '').replace(/\s+/g, ' ').trim()),
+                        nItems: rows.reduce((a, r) => a + r.querySelectorAll('.ce-cond-it').length, 0),
+                        txt: hv ? hv.innerText : ''};
+            })()""")
+        _revB = pg.evaluate("CECH.rev || 0")
+        pg.evaluate("ceSelectCond('buy', 0)")
+        try: pg.wait_for_function("CECH.rev > %d" % _revB, timeout=15000)
+        except Exception: pass
+        time.sleep(0.5)
+        _ptB = _chart_xy(pg, 0.45); pg.mouse.move(_ptB["x"], _ptB["y"]); time.sleep(0.7)
+        hb = _hud_side_probe(pg)
+        _revS = pg.evaluate("CECH.rev || 0")
+        pg.evaluate("ceSelectCond('sell', 0)")
+        try: pg.wait_for_function("CECH.rev > %d" % _revS, timeout=15000)
+        except Exception: pass
+        time.sleep(0.5)
+        _ptS = _chart_xy(pg, 0.45); pg.mouse.move(_ptS["x"], _ptS["y"]); time.sleep(0.7)
+        hs = _hud_side_probe(pg)
+        pg.mouse.move(4, 4); time.sleep(0.4)
+        pg.evaluate("ceSelectCond('buy', 0)"); time.sleep(0.5)
+        check("#9166~#9170 대표님 지시 — 캔들 정보 HUD 조건 O/X 줄: 매수편집 모드엔 `매수 조건` 1줄만 표시(매도 조건 줄 0) · 매도편집 모드엔 `매도 조건` 1줄만 표시(매수 조건 줄 0) · 헤더·[A]/[B] 항목은 그대로",
+              hb.get("side") == "buy" and hb.get("hudSide") == "buy" and hb.get("nRows") == 1
+              and len(hb.get("heads") or []) == 1 and hb["heads"][0].startswith("매수 조건")
+              and ("매수 조건" in hb.get("txt", "")) and ("매도 조건" not in hb.get("txt", "")) and hb.get("nItems", 0) >= 1
+              and hs.get("side") == "sell" and hs.get("hudSide") == "sell" and hs.get("nRows") == 1
+              and len(hs.get("heads") or []) == 1 and hs["heads"][0].startswith("매도 조건")
+              and ("매도 조건" in hs.get("txt", "")) and ("매수 조건" not in hs.get("txt", "")) and hs.get("nItems", 0) >= 1
+              and not errors,
+              str({"buy": {k: hb.get(k) for k in ("side", "hudSide", "nRows", "heads", "nItems")}, "sell": {k: hs.get(k) for k in ("side", "hudSide", "nRows", "heads", "nItems")}})[:420])
         pg.screenshot(path=os.path.join(WORK, "editor_hud_8988_expanded.png"))
         pg.click("#ceHudToggle"); time.sleep(0.4)
         pg.screenshot(path=os.path.join(WORK, "editor_hud_8988_collapsed.png"))

@@ -6033,37 +6033,46 @@ def t14_eztp_log_cond_4622():
                     {id:'B', ok:false, text:'[일봉] 기준 봉 이전 확정 1분봉 없음'},
                     {id:'C', ok:false, text:'[일봉] 평단 13,930원 대비 +0.00% ≥ 3%'},
                     {id:'D', ok:false, text:'[일봉] 평단 14,000원 대비 +0.00% ≥ 7%'}]};
-            const html = ceChartHoverHtml({markers:[], trades:[], bars:[b]}, b, 0);
             const probe = document.createElement('div');
             probe.className = 'ce-chart-hover'; probe.style.left = '20px'; probe.style.top = '20px'; probe.style.right = 'auto';
-            probe.innerHTML = html; document.body.appendChild(probe);
-            const R = e => e.getBoundingClientRect();
-            const rows = [...probe.querySelectorAll('.ce-cond-row')];
-            const heads = rows.map(r => r.querySelector('.ce-cond-head').innerText.replace(/\s+/g, ' ').trim());
-            const its = [...probe.querySelectorAll('.ce-cond-it')];
-            const itsByRow = rows.map(r => [...r.querySelectorAll('.ce-cond-it')].map(x => ({
-              t: x.innerText.replace(/\s+/g, ' ').trim(), top: Math.round(R(x).top), padL: parseFloat(getComputedStyle(x).paddingLeft),
-              disp: getComputedStyle(x).display, h: Math.round(R(x).height)})));
-            const okCol = (probe.querySelector('.ce-cond-it .ok') ? getComputedStyle(probe.querySelector('.ce-cond-it .ok')).color : '');
-            const noCol = (probe.querySelector('.ce-cond-it .no') ? getComputedStyle(probe.querySelector('.ce-cond-it .no')).color : '');
-            const out = {nRows: rows.length, heads, nItems: its.length, itsByRow, okCol, noCol,
-              noSep: !rows.map(r => r.innerText).join(' ').includes(' · '), html};
+            document.body.appendChild(probe);
+            const origSide = ceHudSide;
+            const measure = (side) => {
+              ceHudSide = () => side;
+              probe.innerHTML = ceChartHoverHtml({markers:[], trades:[], bars:[b]}, b, 0);
+              const rows = [...probe.querySelectorAll('.ce-cond-row')];
+              const heads = rows.map(r => r.querySelector('.ce-cond-head').innerText.replace(/\s+/g, ' ').trim());
+              const its = [...probe.querySelectorAll('.ce-cond-it')];
+              const itsByRow = rows.map(r => [...r.querySelectorAll('.ce-cond-it')].map(x => ({
+                t: x.innerText.replace(/\s+/g, ' ').trim(), top: Math.round(x.getBoundingClientRect().top), padL: parseFloat(getComputedStyle(x).paddingLeft),
+                disp: getComputedStyle(x).display, h: Math.round(x.getBoundingClientRect().height)})));
+              const okCol = (probe.querySelector('.ce-cond-it .ok') ? getComputedStyle(probe.querySelector('.ce-cond-it .ok')).color : '');
+              const noCol = (probe.querySelector('.ce-cond-it .no') ? getComputedStyle(probe.querySelector('.ce-cond-it .no')).color : '');
+              return {nRows: rows.length, heads, nItems: its.length, itsByRow, okCol, noCol,
+                noSep: !rows.map(r => r.innerText).join(' ').includes(' · '), html: probe.innerHTML};
+            };
+            const buy = measure('buy'), sell = measure('sell');
+            ceHudSide = origSide;
             probe.remove();
-            return out;
+            return {buy, sell};
         })()""")
-        buy_its = hov["itsByRow"][0] if len(hov.get("itsByRow") or []) == 2 else []
-        sell_its = hov["itsByRow"][1] if len(hov.get("itsByRow") or []) == 2 else []
-        check("#4622 차트 호버 조건식 — 헤더 1줄 `매수 조건 O 만족`·`매도 조건 X 불만족` 아래 [A]/[B]/[C]/[D] 4항목이 1줄 1조건 줄바꿈 · 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 · O 초록·X 빨강 유지",
-              hov["nRows"] == 2 and hov["heads"] == ["매수 조건 O 만족", "매도 조건 X 불만족"]
-              and len(buy_its) == 4 and len(sell_its) == 4 and hov["nItems"] == 8
+        buy_m = hov.get("buy") or {}
+        sell_m = hov.get("sell") or {}
+        buy_its = (buy_m.get("itsByRow") or [[]])[0]
+        sell_its = (sell_m.get("itsByRow") or [[]])[0]
+        check("#4622·#9166~#9170 차트 호버 조건식 — 매수편집엔 `매수 조건 O 만족` 아래 [A]~[D] 4항목만(매도 조건 줄 0) / 매도편집엔 `매도 조건 X 불만족` 아래 [A]~[D] 4항목만(매수 조건 줄 0) · 1줄 1조건 줄바꿈 · 좌측 12px 들여쓰기 · 「 · 」 구분자 없음 · O 초록·X 빨강 유지",
+              buy_m.get("nRows") == 1 and buy_m.get("heads") == ["매수 조건 O 만족"] and buy_m.get("nItems") == 4
+              and sell_m.get("nRows") == 1 and sell_m.get("heads") == ["매도 조건 X 불만족"] and sell_m.get("nItems") == 4
+              and len(buy_its) == 4 and len(sell_its) == 4
               and all(x["padL"] == 12 and x["disp"] == "block" for x in buy_its + sell_its)
               and len({x["top"] for x in buy_its}) == 4 and len({x["top"] for x in sell_its}) == 4
               and all(buy_its[i]["top"] < buy_its[i + 1]["top"] for i in range(3))
               and all(sell_its[i]["top"] < sell_its[i + 1]["top"] for i in range(3))
               and buy_its[0]["t"].startswith("[A] O ") and buy_its[1]["t"].startswith("[B] X ")
               and buy_its[2]["t"].startswith("[C] O ") and buy_its[3]["t"].startswith("[D] X ")
-              and hov["noSep"] and hov["okCol"] == "rgb(143, 227, 184)" and hov["noCol"] == "rgb(255, 179, 189)",
-              str({k: hov.get(k) for k in ("nRows", "heads", "nItems", "okCol", "noCol", "noSep")})[:260])
+              and buy_m.get("noSep") and buy_m.get("okCol") == "rgb(143, 227, 184)" and buy_m.get("noCol") == "rgb(255, 179, 189)"
+              and "매도 조건" not in (buy_m.get("html") or "") and "매수 조건" not in (sell_m.get("html") or ""),
+              str({k: buy_m.get(k) for k in ("nRows", "heads", "nItems", "okCol", "noCol", "noSep")})[:200] + " | " + str({k: sell_m.get(k) for k in ("nRows", "heads", "nItems")})[:140])
         check("#4622·#4362 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback

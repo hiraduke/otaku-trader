@@ -25534,7 +25534,7 @@ function bindSimChartEvents(cv, box, info, S, opts){
    같은 화면(조건식 탭) 안에서 조건을 바꿀 때마다 /api/strategy_backtest 로 다시 계산해
    매수·매도 타점을 즉시 갱신한다. 렌더·조작은 기존 조건식 빌더 타점 차트(drawSimChart·bindSimChartEvents)를 그대로 재사용. */
 const CECH = {sim: null, view: null, hover: null, hoverY: null, yScale: 1, follow: true, selBox: null,
-              _geom: null, _markerLabels: [], _drag: null, tf: "D", code: "", timer: null, seq: 0, rev: 0,
+              _geom: null, _markerLabels: [], _drag: null, tf: "D", code: "", timer: null, seq: 0, rev: 0, side: "buy",
               minH: 150, oxPanel: false, emptyText: "조건식을 계산하면 여기에 매수·매도 타점이 표시됩니다."};
 /* #6867·#6869·#6871·#6872 찾은 예시 — 저장된 봉 자료만으로 관심종목을 계산해 차트 안 2열×5행 목록으로 보여 준다 */
 const CEX = {seq: 0, timer: null, side: "buy", items: [], total: 0, searched: 0, missing: 0, as_of: "", folded: true,
@@ -25691,6 +25691,11 @@ function ceHudDefault(){
   const idx = (CECH.hover != null && CECH.hover >= 0 && CECH.hover < r.bars.length) ? CECH.hover : r.bars.length - 1;
   ceHudPaint(r, r.bars[idx], idx);
 }
+/* #9166~#9170 대표님 지시: 캔들 정보 HUD의 조건 O/X 줄은 지금 편집 중인 면만 — 매수편집엔 매수 조건, 매도편집엔 매도 조건만 보여 준다 */
+function ceHudSide(){
+  try { const st = ceStrategy(); if (st) return ceCurSideOf(st) === "sell" ? "sell" : "buy"; } catch(e){}
+  return (typeof CECH !== "undefined" && CECH.side === "sell") ? "sell" : "buy";
+}
 function ceChartHoverHtml(r, b, idx){
   const prev = r.bars[idx - 1];
   const chg = prev && prev.c ? (b.c / prev.c - 1) * 100 : null;
@@ -25724,7 +25729,7 @@ function ceChartHoverHtml(r, b, idx){
         `</div>` +
         `<div class="ce-hud-r"><span class="k">거래량</span><span class="v">${fmt(b.v)}</span></div>` +
         `<div class="ce-hud-r"><span class="k">거래대금</span><span class="v">${Math.round(tv / 1e8).toLocaleString("ko-KR")}억</span></div>` +
-        mkRow + condRow("매수 조건", b.buy, b.buy_ok) + condRow("매도 조건", b.sell, b.sell_ok) +
+        mkRow + (ceHudSide() === "sell" ? condRow("매도 조건", b.sell, b.sell_ok) : condRow("매수 조건", b.buy, b.buy_ok)) +
       `</div>` +
     `</div>`;
 }
@@ -25987,6 +25992,7 @@ async function ceRunChart(){
     // #6872 현재 편집 중인 면(매수/매도)의 충족 봉을 타점으로 표시 — 찾은 예시에서 고른 종목도 같은 기준
     try {
       const sideNow = ceEnsureSel(st).side;
+      CECH.side = sideNow;   /* #9166~#9170 HUD 조건 줄은 이 편집 면만 표시 */
       const sideMarks = [];
       (r.bars || []).forEach((b, i) => {
         const ok = sideNow === "sell" ? !!b.sell_ok : !!b.buy_ok;
