@@ -9621,9 +9621,9 @@ def t_ui_polish_1800():
         pg.evaluate("loadWatchlist()"); time.sleep(0.4)
         _hg = (wlrest.get("headGrid") or "").split()
         _rg = (wlrest.get("rowGrid") or "").split()
-        check("#5019~#5021·#5592·#5593·#9128 관심종목 열 헤더(종목·현재가·전일대비·대금) — 종목만 좌측 정렬, 숫자 3열 헤더(현재가·전일대비·대금)는 우측 정렬로 아래 숫자와 기준선 일치 · 열 너비는 데이터 행과 같은 그리드(고정 3열 50/50/54px · 열 간격 6px — 긴 숫자 칸 넘침 없음)",
+        check("#5019~#5021·#5592·#5593·#9128 관심종목 열 헤더(종목·현재가·전일대비·대금) — 종목만 좌측 정렬, 숫자 3열 헤더(현재가·전일대비·대금)는 우측 정렬로 아래 숫자와 기준선 일치 · 열 너비는 데이터 행과 같은 그리드(고정 3열 50/54/54px · 열 간격 6px — 긴 숫자 칸 넘침 없음)",
               wlrest.get("headerTexts") == ["종목", "현재가", "전일대비", "대금"] and wlrest.get("headerAlign") == ["left", "right", "right", "right"]
-              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["50px", "50px", "54px"]
+              and len(_hg) == 4 and len(_rg) == 4 and _hg[1:] == _rg[1:] and _rg[1:] == ["50px", "54px", "54px"]
               and wlrest.get("headGap") == "6px" and wlrest.get("rowGap") == "6px",
               str({"t": wlrest.get("headerTexts"), "a": wlrest.get("headerAlign"), "hg": _hg, "rg": _rg, "gap": [wlrest.get("headGap"), wlrest.get("rowGap")]})[:220])
         # #9128 관심종목 목록 — 현재가·전일대비·대금 열 분리(열 간격 6px)·숫자 칸 넘침 0·대금 우측정렬(tabular-nums) · 1440/1920 실측
@@ -11140,7 +11140,7 @@ def t_ui_followup_5592_5796_ui():
           and '#leftList .lrow .l-name{flex-direction:row;align-items:center;gap:3px;min-width:0;line-height:1.2}' in src
           and '#leftList .lrow .l-name .l-badge-line{display:inline-flex;align-items:center;min-width:0;height:auto;margin-top:0;flex:0 0 auto}' in src
           and '#leftList .lrow .l-name .wl-badge{font-size:12px;line-height:14px;padding:0 2px;' in src
-          and 'grid-template-columns:minmax(0,1fr) 50px 50px 54px;gap:6px' in src,
+          and 'grid-template-columns:minmax(0,1fr) 50px 54px 54px;gap:6px' in src,
           "")
     check("#5597·#5598 정적 — 메인 차트 분봉 드롭다운 기본 문구 `선택`(30~480 수치 제거 정정) · 옵션 9단계 유지",
           '<option value="">선택</option>' in src and '30~480 선택' not in src

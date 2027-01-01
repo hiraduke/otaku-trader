@@ -12261,9 +12261,9 @@ body{font-size:13px;font-weight:400;line-height:1.5;letter-spacing:0}
 .list-head{font-size:12px;padding:4px 6px}
 .list-head span{font-size:12px}
 /* #5019~#5021 관심종목 헤더 칸 너비·패딩은 아래 데이터 행과 같은 그리드 */
-/* #9128 관심종목 열 분리 — 현재가 50 · 전일대비 50 · 대금 54px 로 긴 숫자(259,000 / +19.36% / 11,077억)가 칸을 넘지 않게 하고 열 간격 6px 확보 */
-.list-head{padding:3px 4px;grid-template-columns:minmax(0,1fr) 50px 50px 54px;gap:6px}
-.lrow{min-height:30px;padding:3px 4px;grid-template-columns:minmax(0,1fr) 50px 50px 54px;gap:6px}
+/* #9128 관심종목 열 분리 — 현재가 50 · 전일대비 54 · 대금 54px 로 긴 숫자(259,000 / +19.36% / 11,077억)가 어떤 글꼴에서도 칸을 넘지 않게 하고 열 간격 6px 확보 */
+.list-head{padding:3px 4px;grid-template-columns:minmax(0,1fr) 50px 54px 54px;gap:6px}
+.lrow{min-height:30px;padding:3px 4px;grid-template-columns:minmax(0,1fr) 50px 54px 54px;gap:6px}
 .lrow .l-name{line-height:1.35;min-width:0}
 .lrow .l-name b{font-size:13px;line-height:1.35}
 .lrow .l-px{line-height:1.2}
@@ -13361,9 +13361,9 @@ body.chart-popout .col-left .cand-btn,
 body.chart-popout .col-left .wl-clear,
 body.chart-popout .col-left .wl-search{display:none!important}
 /* 팝업창 목록은 대표님 참고 화면(att 1147)처럼 좁은 폭에 맞는 3열 — 종목 · 등락률 · 대금 */
-/* #9128 팝업 3열(종목·등락률·대금)도 같은 숫자 칸 너비(등락률 50 · 대금 54px)로 칸 넘침 없이 */
+/* #9128 팝업 3열(종목·등락률·대금)도 같은 숫자 칸 너비(등락률 54 · 대금 54px)로 칸 넘침 없이 */
 body.chart-popout .col-left .list-head,
-body.chart-popout .col-left .lrow{grid-template-columns:minmax(0,1fr) 50px 54px!important;padding-left:8px!important;padding-right:8px!important}
+body.chart-popout .col-left .lrow{grid-template-columns:minmax(0,1fr) 54px 54px!important;padding-left:8px!important;padding-right:8px!important}
 body.chart-popout .col-left .list-head span:nth-child(2),
 body.chart-popout .col-left .lrow .l-px{display:none!important}
 body.chart-popout .col-left .list-head span{font-size:11px!important}
