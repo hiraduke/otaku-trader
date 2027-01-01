@@ -23842,6 +23842,12 @@ function showPage(p){
   document.querySelectorAll("#pagetabs button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
   document.querySelectorAll("#rail button").forEach(b=>b.classList.toggle("on", b.dataset.page===p));
   document.querySelectorAll(".page").forEach(el=>{ el.hidden = (el.id !== "page-"+p); });
+  // #9396 종목 찾기 검색 패널(#stockFinderMask)·경계 핸들(#sfEdgeToggle)은 메인 화면 전용 — 설정·전략 등 다른 화면으로 갈 때 닫고,
+  // 남아 있던 경계 핸들이 타 화면 콘텐츠 위에 겹쳐 클릭되지 않도록 위치·표시를 화면 전환 때마다 다시 맞춘다
+  if (p !== "main"){
+    try { if (typeof SF !== "undefined" && SF){ if (SF.editOpen && typeof sfCloseEditor === "function") sfCloseEditor(); if (SF.open && typeof sfClose === "function") sfClose(); } } catch(e){}
+  }
+  try { if (typeof sfPlacePanel === "function") sfPlacePanel(); } catch(e){}
   if (p === "strategy"){ renderStrategyPage(); restorePageSub("strategy"); }
   if (p === "settings"){ renderSettingsPage(); restorePageSub("settings"); if (typeof paintViewportInfo === "function") paintViewportInfo(); }
   if (p === "perf") loadPerformance(perfPeriod);
