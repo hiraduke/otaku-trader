@@ -6,7 +6,7 @@
 1) BrokerCapabilities 필드·직렬화(to_dict/from_dict)·검증
 2) KisBrokerAdapter 가 BrokerAdapter 계약(추상 메서드 전부 구현)을 만족
 3) mock KisApi 로 핵심 위임 호출(시세/잔고/주문/취소/정정/미체결) + exchange 기본 KRX·커스텀 NXT 전달
-4) create_broker_adapter("kis") 정상 반환 · 미구현 broker_id(kiwoom 등) 예외
+4) create_broker_adapter("kis") 정상 반환 · create_broker_adapter("kiwoom") → KiwoomBrokerAdapter · 미구현 broker_id(ls 등) 예외
 5) KisApi(order_cash/cancel_order/daily_fills) exchange 인자 기본값 KRX 동일 동작 · NXT 전달
 
 실행:  python selftest_broker_adapter.py
@@ -310,12 +310,26 @@ def t4_factory():
     except TypeError:
         check("api 와 생성 인자 동시 전달 거부", True)
 
-    for bid in ("kiwoom", "ls", "db"):
+    for bid in ("ls", "db", "nh", "kb", "toss"):
         try:
             ba.create_broker_adapter(bid)
             check(f'미구현 broker_id("{bid}") 예외', False)
         except NotImplementedError as e:
             check(f'미구현 broker_id("{bid}") 예외(NotImplementedError)', bid in str(e))
+
+    import kiwoom_broker as kb
+    kw = ba.create_broker_adapter("kiwoom", appkey="TESTKEY", secretkey="TESTSECRET")
+    check('create_broker_adapter("kiwoom") → KiwoomBrokerAdapter(모의 도메인·키움 capability)',
+          isinstance(kw, kb.KiwoomBrokerAdapter) and kw.capabilities is kb.KIWOOM_CAPABILITIES
+          and kw.client.mode == "paper" and kw.client.base == "https://mockapi.kiwoom.com")
+    check("broker_adapter 에서 KIWOOM_CAPABILITIES·KiwoomBrokerAdapter 지연 export",
+          ba.KIWOOM_CAPABILITIES is kb.KIWOOM_CAPABILITIES
+          and ba.KiwoomBrokerAdapter is kb.KiwoomBrokerAdapter)
+    try:
+        ba.create_broker_adapter("kiwoom")
+        check("kiwoom 앱키·시크릿 없음 거부(ValueError)", False)
+    except ValueError:
+        check("kiwoom 앱키·시크릿 없음 거부(ValueError)", True)
     for bid in ("unknown_broker", "", None):
         try:
             ba.create_broker_adapter(bid)

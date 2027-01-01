@@ -3,9 +3,11 @@
 """BrokerAdapter — 멀티 증권사 확장을 위한 1차 증권사 공통 인터페이스.
 
 1차 PR 범위(동작 변경 0):
-- 기존 KIS 구현(`kis_bot.KisApi`)을 그대로 감싸는 얇은 어댑터(`KisBrokerAdapter`)만 제공한다.
+- 기존 KIS 구현(`kis_bot.KisApi`)을 그대로 감싸는 얇은 어댑터(`KisBrokerAdapter`)를 제공한다.
+- 키움증권 REST 어댑터(`kiwoom_broker.KiwoomBrokerAdapter`)를 같은 계약으로 추가했다
+  (`KIWOOM_CAPABILITIES`·`KiwoomBrokerAdapter` 는 이 모듈에서도 지연 export).
 - 표준 계약(메서드 시그니처 · 응답 dict 형태 · 오류 타입 · capability 메타)을 고정해,
-  향후 키움/LS/DB 등 어댑터가 같은 코어(룰엔진·전략·대시보드·리스크) 위에 구현만 얹으면 되게 한다.
+  향후 LS/DB 등 어댑터가 같은 코어(룰엔진·전략·대시보드·리스크) 위에 구현만 얹으면 되게 한다.
 - 기존 호출부(kis_bot.py · web_dashboard.py · ws_client.py)는 아직 이 모듈을 쓰도록 바꾸지 않는다.
   KisApi 메서드에 `exchange="KRX"` 선택 인자만 추가했고 기본값 호출은 이전과 100% 동일하다.
 
@@ -411,18 +413,18 @@ def create_broker_adapter(broker_id: str = "kis", *args, **kwargs) -> BrokerAdap
 
     - `create_broker_adapter("kis", appkey, appsecret, account, ...)` → 내부에서 KisApi 생성 후 감싼다.
     - `create_broker_adapter("kis", api=<KisApi 인스턴스>)` → 기존 인스턴스를 그대로 감싼다(점진 이행·시험용).
+    - `create_broker_adapter("kiwoom", appkey, secretkey, account, ...)` → 키움 REST 클라이언트를 만들어 감싼다.
+    - `create_broker_adapter("kiwoom", client=<KiwoomRestClient 인스턴스>)` → 기존 클라이언트를 감싼다.
     - 미지원 broker_id 는 명시적으로 예외를 던진다(임의 기본값으로 주문하지 않음 — fail-closed).
     """
     bid = str(broker_id or "").strip().lower()
     if not bid:
-        raise UnsupportedBrokerError("broker_id 가 비어 있습니다 (지원: kis).")
+        raise UnsupportedBrokerError("broker_id 가 비어 있습니다 (지원: kis, kiwoom).")
     # ---- 확장 지점 ----------------------------------------------------
-    # 두 번째 증권사(권장: 키움) 추가 시:
-    #   1) 아래 PLANNED 오류 분기보다 먼저 `if bid == "kiwoom":` 분기를 만들고,
-    #   2) 키움 REST(api.kiwoom.com / 모의 mockapi.kiwoom.com, api-id 헤더) · WS 어댑터를
-    #      이 모듈의 BrokerAdapter 계약 그대로 구현한 뒤 여기서 반환한다.
-    #   (LS·DB·NH·KB·토스도 같은 자리에 등록. 미지원 기능은 capabilities 로 알리고
-    #    호출 시 BrokerNotSupportedError 를 던진다.)
+    # 다음 증권사(LS·DB·NH·KB·토스) 추가 시:
+    #   1) 아래 PLANNED 오류 분기보다 먼저 `if bid == ...:` 분기를 만들고,
+    #   2) 그 증권사 REST/WS 어댑터를 이 모듈의 BrokerAdapter 계약 그대로 구현한 뒤 여기서 반환한다.
+    #   (미지원 기능은 capabilities 로 알리고 호출 시 BrokerNotSupportedError 를 던진다.)
     if bid == "kis":
         api = kwargs.pop("api", None)
         if api is None:
@@ -431,11 +433,27 @@ def create_broker_adapter(broker_id: str = "kis", *args, **kwargs) -> BrokerAdap
         elif args or kwargs:
             raise TypeError("api 인스턴스를 넘길 때는 KisApi 생성 인자를 함께 넘기지 않습니다.")
         return KisBrokerAdapter(api)
-    if bid in ("kiwoom", "ls", "db", "nh", "kb", "toss"):
+    if bid == "kiwoom":
+        from kiwoom_broker import KiwoomBrokerAdapter, KiwoomRestClient  # 지연 import — 순환 참조 방지
+        client = kwargs.pop("client", None)
+        if client is None:
+            client = KiwoomRestClient(*args, **kwargs)
+        elif args or kwargs:
+            raise TypeError("client 인스턴스를 넘길 때는 키움 생성 인자를 함께 넘기지 않습니다.")
+        return KiwoomBrokerAdapter(client)
+    if bid in ("ls", "db", "nh", "kb", "toss"):
         raise NotImplementedError(
-            f"증권사 어댑터 '{bid}'는 아직 구현되지 않았습니다(1차 PR은 KIS만 제공)."
+            f"증권사 어댑터 '{bid}'는 아직 구현되지 않았습니다(현재 REST 어댑터: KIS·키움)."
         )
-    raise UnsupportedBrokerError(f"지원하지 않는 broker_id 입니다: {broker_id!r} (지원: kis)")
+    raise UnsupportedBrokerError(f"지원하지 않는 broker_id 입니다: {broker_id!r} (지원: kis, kiwoom)")
+
+
+def __getattr__(name):
+    """키움 어댑터 심볼 지연 export — 순환 import 없이 이름 접근을 지원한다."""
+    if name in ("KIWOOM_CAPABILITIES", "KiwoomBrokerAdapter", "KiwoomRestClient"):
+        import kiwoom_broker
+        return getattr(kiwoom_broker, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [
@@ -447,8 +465,11 @@ __all__ = [
     "UnsupportedBrokerError",
     "BrokerCapabilities",
     "KIS_CAPABILITIES",
+    "KIWOOM_CAPABILITIES",
     "BrokerAdapter",
     "KisBrokerAdapter",
+    "KiwoomBrokerAdapter",
+    "KiwoomRestClient",
     "create_broker_adapter",
     "QuoteDict",
     "OrderbookDict",
