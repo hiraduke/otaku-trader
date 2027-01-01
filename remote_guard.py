@@ -25,6 +25,8 @@ Policy
     POST /api/collect_data, /api/tier_scan, /api/nxt_eval
     POST /api/shutdown, /api/manual_order
     POST/PUT/PATCH/DELETE /api/keys*  (GET /api/keys status-only allowed)
+    POST /api/broker/kiwoom/test — admin 전용(조회만 · 주문 없음) · 모의(paper) 허용,
+         실계좌(real)는 `allow_real_keys` 스위치 ON 인 admin 세션에서만 허용
     /api/auth/password
     POST /api/control with start_real / resume / once(mode=real) / unknown
     POST /api/settings whose payload contains ``allow_real_nxt`` at ANY depth
@@ -323,6 +325,7 @@ REASON_REMOTE_SERVER_MODE_ADMIN_ALLOWED = "remote_server_mode_admin_allowed"
 REASON_REMOTE_REAL_KEYS_ALLOWED = "remote_admin_real_keys_allowed"
 REASON_REMOTE_REAL_ORDERS_ALLOWED = "remote_admin_real_orders_allowed"
 REASON_REMOTE_SERVER_SWITCHES_ALLOWED = "remote_admin_server_switches_allowed"
+REASON_KIWOOM_TEST_REAL_BLOCKED = "remote_kiwoom_real_test_blocked"
 
 REASON_REMOTE_AUTH_REQUIRED = "remote_auth_required"
 REASON_REMOTE_ADMIN_ONLY = "remote_admin_only"
@@ -354,6 +357,7 @@ _REASON_TEXT_KO = {
     REASON_REMOTE_REAL_KEYS_ALLOWED: "관리자 스위치(실계좌 API 키 허용)가 켜진 admin 세션의 실계좌 계좌 관리 요청입니다.",
     REASON_REMOTE_REAL_ORDERS_ALLOWED: "관리자 스위치(실전 주문 허용)가 켜진 admin 세션의 실전 주문 경로 요청입니다.",
     REASON_REMOTE_SERVER_SWITCHES_ALLOWED: "admin 세션의 서버 스위치 조회·변경 요청입니다.",
+    REASON_KIWOOM_TEST_REAL_BLOCKED: "실계좌 키움증권 연결 테스트는 관리자 스위치(실계좌 API 키 허용)가 켜진 admin 세션에서만 허용됩니다.",
     REASON_REMOTE_AUTH_REQUIRED: "외부 접속은 로그인과 역할 확인이 필요합니다.",
     REASON_REMOTE_ADMIN_ONLY: "외부 접속에서 이 역할에는 허용되지 않는 엔드포인트입니다.",
     REASON_MANUAL_ORDER_BLOCKED: "외부 접속에서는 수동 주문이 모든 모드에서 차단됩니다.",
@@ -818,6 +822,28 @@ def check_remote_access(
                              "action": _normalize_str(payload.get("action"))},
             )
         return _block(REASON_KEYS_WRITE_BLOCKED, method=m, path=p, role=r, is_remote=True)
+
+    # PR #221: 키움증권 연결 테스트 — admin 전용(조회만 · 주문 없음). 실계좌(real)는 기존
+    # 실계좌 API 키 허용 스위치(allow_real_keys)가 켜진 admin 세션에서만 허용한다.
+    if p == "/api/broker/kiwoom/test":
+        if m == "POST" and r == "admin":
+            kind = _normalize_str(payload.get("kind"))
+            if kind == "real":
+                if _server_switch_enabled("allow_real_keys"):
+                    return _allow(
+                        REASON_REMOTE_REAL_KEYS_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                        extra_audit={"action": "kiwoom_test", "kind": "real", "admin_real_keys": True},
+                    )
+                return _block(
+                    REASON_KIWOOM_TEST_REAL_BLOCKED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit={"action": "kiwoom_test", "kind": "real"},
+                )
+            if kind in (None, "paper"):
+                return _allow(
+                    REASON_REMOTE_POST_ALLOWED, method=m, path=p, role=r, is_remote=True,
+                    extra_audit={"action": "kiwoom_test", "kind": kind or "paper"},
+                )
+        # viewer·알 수 없는 kind 는 아래 viewer 허용목록/기본 거부로 흘려보낸다.
 
     if m == "POST" and p in REMOTE_BLOCKED_POST_ENDPOINTS:
         # #2419·#2421·#2425: 서울 서버 모드(OTAKU_SERVER_MODE=1) + admin 로그인 세션에 한해

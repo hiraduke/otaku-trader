@@ -4868,6 +4868,408 @@ def t_pr7173_manual_minute_all():
           and '.collect-row[hidden]{display:none}' in src)
 
 
+def t_pr221_kiwoom_settings_ui(run_dir):
+    """PR #221 — 설정 → 증권사 API 관리: 키움증권 선택·저장(broker 필드)·연결 테스트 UI/API 검증."""
+    import tempfile
+    print("\n[33] PR #221 — 증권사 API 관리 키움증권 선택·저장·[연결 테스트] UI/API")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    import remote_guard as rg
+    import web_dashboard as wd
+    import broker_adapter as ba
+
+    # 1) 계좌 저장소 — broker 필드 기본값 kis · 키움 저장/조회 마스킹 · 기존 저장분 호환
+    _saved_kf = os.environ.pop("KIS_KEYS_FILE", None)
+    td = tempfile.mkdtemp(prefix="pr221_keys_")
+    try:
+        p, clean, act = kb.save_account("paper", {
+            "label": "키움 모의", "broker": "kiwoom", "app_key": "KW-APP-KEY-1234",
+            "app_secret": "KW-SECRET-5678", "account": "12345678-90"}, base_dir=td, select=True)
+        la = kb.list_accounts("paper", base_dir=td)
+        row = (la.get("accounts") or [{}])[0]
+        dumped = json.dumps(la, ensure_ascii=False)
+        check("PR #221 키움 모의 계좌 저장/조회 — broker='kiwoom' 유지 · broker_label='키움증권' · 키 원문 미노출(끝 4자리 마스킹만)",
+              clean.get("broker") == "kiwoom" and row.get("broker") == "kiwoom"
+              and row.get("broker_label") == "키움증권"
+              and row.get("app_key") == "등록됨(끝 4자리 1234)"
+              and row.get("app_secret") == "등록됨(끝 4자리 5678)"
+              and "KW-APP-KEY-1234" not in dumped and "KW-SECRET-5678" not in dumped,
+              f"clean={clean.get('broker')} row={row.get('broker')}/{row.get('app_key')}")
+        raw = kb.get_account("paper", clean.get("id"), base_dir=td) or {}
+        check("PR #221 get_account — 키움 계좌 원문 1건 내부 조회(연결 테스트 입력값 · 응답/화면 비노출용)",
+              raw.get("broker") == "kiwoom" and raw.get("app_key") == "KW-APP-KEY-1234"
+              and raw.get("app_secret") == "KW-SECRET-5678" and raw.get("account") == "12345678-90")
+
+        # 기존 저장분(broker 필드 없음) 100% kis 취급 — accounts[paper] 목록/ legacy 최상위 둘 다
+        td2 = tempfile.mkdtemp(prefix="pr221_legacy_")
+        try:
+            with open(os.path.join(td2, ".kis_keys.json"), "w", encoding="utf-8") as f:
+                json.dump({"accounts": {"paper": [{"id": "paper_1", "label": "옛 계좌",
+                                                    "app_key": "OLD-KEY-9999", "app_secret": "OLD-SECRET-8888",
+                                                    "account": "11112222-01"}]}}, f)
+            lg = ((kb.list_accounts("paper", base_dir=td2) or {}).get("accounts") or [{}])[0]
+            with open(os.path.join(td2, ".kis_keys.json"), "w", encoding="utf-8") as f:
+                json.dump({"paper": {"app_key": "LEG-KEY-7777", "app_secret": "LEG-SECRET-6666", "account": "22223333-01"}}, f)
+            lg2 = ((kb.list_accounts("paper", base_dir=td2) or {}).get("accounts") or [{}])[0]
+            check("PR #221 기존 저장분(broker 없음) 하위 호환 — accounts 목록·legacy 최상위 모두 broker='kis'(한국투자증권)로 자동 취급",
+                  lg.get("broker") == "kis" and lg.get("broker_label") == "한국투자증권"
+                  and lg2.get("broker") == "kis" and lg2.get("app_key") == "등록됨(끝 4자리 7777)",
+                  f"lg={lg.get('broker')} lg2={lg2.get('broker')}")
+        finally:
+            shutil.rmtree(td2, ignore_errors=True)
+
+        # 새 계좌 broker 없음 → kis · 기존 키움 계좌 수정 때 broker 안 보내면 키움 유지 · 명시 변경 반영 · 알 수 없는 값은 kis
+        p2, c2, _ = kb.save_account("paper", {"label": "기본 계좌", "app_key": "KIS-KEY-0001",
+                                             "app_secret": "KIS-SECRET-0002", "account": "33334444-01"}, base_dir=td)
+        _, c3, _ = kb.save_account("paper", {"id": clean.get("id"), "label": "키움 모의 수정"}, base_dir=td)
+        row3 = kb.get_account("paper", clean.get("id"), base_dir=td) or {}
+        _, c4, _ = kb.save_account("paper", {"id": c2.get("id"), "broker": "foo", "label": "기본 계좌2"}, base_dir=td)
+        row4 = kb.get_account("paper", c2.get("id"), base_dir=td) or {}
+        check("PR #221 broker 기본값/수정 규칙 — broker 없이 새 저장=kis · 키움 계좌 수정 시 broker 미지정이면 kiwoom 유지 · 알 수 없는 값은 kis",
+              c2.get("broker") == "kis" and c3.get("broker") == "kiwoom" and row3.get("broker") == "kiwoom"
+              and c4.get("broker") == "kis" and row4.get("broker") == "kis")
+        kb.select_account("paper", c2.get("id"), base_dir=td)
+        creds = kb.credentials("paper", base_dir=td)
+        check("PR #221 기존 KIS 자격증명 조회(credentials) 동작 무변경 — 활성 계좌 원문 그대로 반환",
+              creds == ("KIS-KEY-0001", "KIS-SECRET-0002", "33334444-01"), str(creds))
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+        if _saved_kf is not None:
+            os.environ["KIS_KEYS_FILE"] = _saved_kf
+
+    # 2) run_kiwoom_connection_test — 성공/토큰 실패/현재가 실패/타임아웃 (가짜 어댑터 · 주문 메서드 없음)
+    made = {}
+
+    class _FakeKw:
+        def __init__(self, appkey, secretkey, account, mode, timeout=12.0):
+            self.appkey = appkey
+            made.update({"appkey": appkey, "mode": mode, "timeout": timeout, "quote_codes": []})
+
+        def issue_token(self):
+            if "FAILTOKEN" in self.appkey:
+                raise ba.BrokerError("키움 접근토큰 발급", 401, "8005",
+                                     "앱키를 확인해 주세요: " + self.appkey, broker_id="kiwoom")
+            return "tok"
+
+        def get_quote(self, code):
+            made["quote_codes"].append(code)
+            if "FAILQUOTE" in self.appkey:
+                raise ba.BrokerError("현재가(005930)", 200, "1700", "조회 한도 초과", broker_id="kiwoom")
+            return {"code": code, "name": "삼성전자", "price": 71200, "change_pct": 1.25}
+
+        def get_balance(self):
+            return {"cash": 10000000, "orderable_cash": 9500000,
+                    "holdings": [{"code": "005930", "qty": 2}]}
+
+    def _factory(appkey, secretkey, account, mode, timeout=12.0):
+        return _FakeKw(appkey, secretkey, account, mode, timeout=timeout)
+
+    ok_res = wd.run_kiwoom_connection_test("KWOK-APPKEY-1234", "KWOK-SECRET-5678", "12345678-90",
+                                           kind="paper", factory=_factory)
+    ok_dump = json.dumps(ok_res, ensure_ascii=False)
+    check("PR #221 연결 테스트 성공 — ok·token_ok·quote_ok·quote_price(71200)·balance_ok·cash(10000000) · mode=paper · 키 원문 응답 비노출",
+          ok_res.get("ok") is True and ok_res.get("token_ok") is True and ok_res.get("quote_ok") is True
+          and ok_res.get("quote_price") == 71200 and ok_res.get("quote_name") == "삼성전자"
+          and ok_res.get("balance_ok") is True and ok_res.get("cash") == 10000000
+          and ok_res.get("mode") == "paper" and ok_res.get("broker") == "kiwoom"
+          and made.get("quote_codes") == ["005930"]
+          and "KWOK-APPKEY-1234" not in ok_dump and "KWOK-SECRET-5678" not in ok_dump,
+          str({k: ok_res.get(k) for k in ("ok", "token_ok", "quote_price", "balance_ok", "cash", "mode")}))
+    tok_res = wd.run_kiwoom_connection_test("KW-FAILTOKEN-9999", "KWFAILSECRET-8888", "12345678-90",
+                                            kind="paper", factory=_factory)
+    check("PR #221 연결 테스트 토큰 실패 — ok=false·token_ok=false·error_code=8005 · 오류 문구에 앱키 원문 섞여도 *** 마스킹 · 현재가/잔고 미호출",
+          tok_res.get("ok") is False and tok_res.get("token_ok") is False and tok_res.get("quote_ok") is False
+          and tok_res.get("balance_ok") is False and tok_res.get("error_code") == "8005"
+          and "토큰 발급 실패" in (tok_res.get("error_msg") or "")
+          and "KW-FAILTOKEN-9999" not in json.dumps(tok_res, ensure_ascii=False)
+          and "KWFAILSECRET-8888" not in json.dumps(tok_res, ensure_ascii=False),
+          str({k: tok_res.get(k) for k in ("ok", "token_ok", "error_code", "error_msg")})[:180])
+    q_res = wd.run_kiwoom_connection_test("KW-FAILQUOTE-7777", "KWQSECRET-6666", "12345678-90",
+                                          kind="real", factory=_factory)
+    check("PR #221 연결 테스트 현재가 실패(토큰 성공) — ok=false·token_ok=true·quote_ok=false·balance_ok=true · mode=real · error_code=1700",
+          q_res.get("ok") is False and q_res.get("token_ok") is True and q_res.get("quote_ok") is False
+          and q_res.get("balance_ok") is True and q_res.get("cash") == 10000000
+          and q_res.get("mode") == "real" and q_res.get("error_code") == "1700")
+
+    import threading as _thr
+    slow_gate = _thr.Event()
+
+    class _SlowKw(_FakeKw):
+        def get_balance(self):
+            slow_gate.wait(2.0)
+            return {"cash": 1, "holdings": []}
+
+    def _slow_factory(appkey, secretkey, account, mode, timeout=12.0):
+        return _SlowKw(appkey, secretkey, account, mode, timeout=timeout)
+
+    t0 = time.time()
+    to_res = wd.run_kiwoom_connection_test("KWSLOW-0001", "KWSLOWSEC-0002", "12345678-90",
+                                           kind="paper", timeout=0.3, factory=_slow_factory)
+    el = time.time() - t0
+    slow_gate.set()
+    check("PR #221 연결 테스트 타임아웃 — 0.3초 안에 안 끝나면 500 대신 ok=false·error_code=timeout으로 깔끔히 반환",
+          to_res.get("ok") is False and to_res.get("error_code") == "timeout"
+          and "초 안에" in (to_res.get("error_msg") or "") and el < 1.5,
+          f"elapsed={el:.2f}s code={to_res.get('error_code')}")
+
+    # 3) 화면 소스(HTML) — 증권사 드롭다운 · HTS 숨김 · 배지 · [연결 테스트] 버튼 · 결과 상자
+    html = wd.HTML
+    check("PR #221 UI HTML — 모의·실전 입력 폼에 증권사 드롭다운(한국투자증권/키움증권) + 키움 안내 문구 + 결과 상자",
+          html.count('id="keyPaperBroker"') == 1 and html.count('id="keyRealBroker"') == 1
+          and '<option value="kis" selected>한국투자증권</option><option value="kiwoom">키움증권</option>' in html
+          and html.count('<option value="kis" selected>한국투자증권</option><option value="kiwoom">키움증권</option>') >= 2
+          and 'id="keyPaperKwNote"' in html and 'id="keyRealKwNote"' in html
+          and 'id="ktestResultPaper"' in html and 'id="ktestResultReal"' in html
+          and "키움증권은 HTS ID 없이 App Key · App Secret · 계좌번호만 저장합니다" in html)
+    check("PR #221 UI JS — 키움 선택 시 HTS ID 행 숨김 · 저장 시 broker 전송 · 계좌 행에 증권사 배지(한투/키움) · 키움 행에만 [연결 테스트] 버튼",
+          'function syncBrokerForm(kind)' in html and 'htsRow.hidden = isKw' in html
+          and 'const broker = ' in html and '"kiwoom" : "kis"' in html
+          and 'const acc = {kind, broker, label: label.trim()' in html
+          and 'acct-broker-badge b-kiwoom' in html and 'acct-broker-badge b-kis' in html
+          and 'data-act="ktest"' in html and 'runKiwoomTest(kind2, id, el)' in html
+          and '"/api/broker/kiwoom/test"' in html and 'acctBrokerOf(a) === "kiwoom"' in html)
+    check("PR #221 UI CSS — 키움 배지·[연결 테스트] 버튼·결과 상자 스타일과 hidden 규칙(.key-row[hidden] 숨김)",
+          '.acct-broker-badge.b-kiwoom{' in html and '.acct-broker-badge.b-kis{' in html
+          and '.settings-stack.keys-cols .acct-table .acct-name .acct-ktest{' in html
+          and '.ktest-result{' in html and '.settings-stack.keys-cols .key-row[hidden]' in html)
+
+    # 4) 메인 서버 HTTP — 키움 계좌 저장/목록 · 잘못된 요청 검증(네트워크 호출 없음)
+    st_s, j_s, _ = post("/api/keys", {"action": "save_account", "select": True, "account": {
+        "kind": "paper", "broker": "kiwoom", "label": "키움 모의 HTTP", "app_key": "KWHTTPKEY1234ZZZZ",
+        "app_secret": "KWHTTPSECRET5678ZZZZ", "account": "12345678-90"}})
+    kw_id = ((j_s.get("saved") or {}).get("id")) if isinstance(j_s, dict) else None
+    st_g, j_g, _ = get("/api/keys")
+    rows_p = ((j_g.get("accounts") or {}).get("paper") or {}).get("accounts") or []
+    kw_row = next((r for r in rows_p if r.get("id") == kw_id), {})
+    check("PR #221 HTTP /api/keys save_account broker=kiwoom — 200 · GET 목록에 broker='kiwoom'·배지 라벨 · 응답/목록에 키 원문 비노출(끝 4자리만)",
+          st_s == 200 and bool(kw_id) and st_g == 200 and kw_row.get("broker") == "kiwoom"
+          and kw_row.get("broker_label") == "키움증권"
+          and "끝 4자리 ZZZZ" in str(kw_row.get("app_key")) and "끝 4자리 ZZZZ" in str(kw_row.get("app_secret"))
+          and "KWHTTPKEY1234ZZZZ" not in json.dumps(j_s, ensure_ascii=False)
+          and "KWHTTPKEY1234ZZZZ" not in json.dumps(j_g, ensure_ascii=False),
+          f"st={st_s} id={kw_id} broker={kw_row.get('broker')}")
+    st_k, j_k, _ = post("/api/keys", {"action": "save_account", "select": False, "account": {
+        "kind": "paper", "label": "한투 HTTP", "app_key": "KISHTTPKEY1234AAAA",
+        "app_secret": "KISHTTPSECRET5678AAAA", "account": "50123456-01"}})
+    kis_id = ((j_k.get("saved") or {}).get("id")) if isinstance(j_k, dict) else None
+    st_g2, j_g2, _ = get("/api/keys")
+    kis_row = next((r for r in (((j_g2.get("accounts") or {}).get("paper") or {}).get("accounts") or [])
+                    if r.get("id") == kis_id), {})
+    check("PR #221 HTTP /api/keys broker 없이 저장한 계좌 — 기본 broker='kis'로 저장·조회(기존 화면/API 호출 하위 호환)",
+          st_k == 200 and bool(kis_id) and kis_row.get("broker") == "kis" and kis_row.get("broker_label") == "한국투자증권",
+          f"st={st_k} broker={kis_row.get('broker')}")
+    st_b1, j_b1, _ = post("/api/broker/kiwoom/test", {"kind": "stock"})
+    st_b2, j_b2, _ = post("/api/broker/kiwoom/test", {"kind": "paper", "id": kis_id})
+    st_b3, j_b3, _ = post("/api/broker/kiwoom/test", {"kind": "paper", "id": "no_such_id"})
+    check("PR #221 POST /api/broker/kiwoom/test 검증 — 잘못된 kind 400 · 한투 계좌 400(키움 계좌 아님) · 없는 계좌 404 (네트워크 호출 없음)",
+          st_b1 == 400 and st_b2 == 400 and "키움증권 계좌가 아닙니다" in str(j_b2.get("error"))
+          and st_b3 == 404 and j_b3.get("ok") is False,
+          f"st={st_b1}/{st_b2}/{st_b3}")
+
+    # 5) 가짜 키움 어댑터를 끼운 전용 서버 — 성공/실패/타임아웃/권한 HTTP 검증
+    _BOOT = (
+        "import sys, time\n"
+        "sys.path.insert(0, %r)\n"
+        "import broker_adapter as _ba\n"
+        "import web_dashboard as _w\n"
+        "_w.KIWOOM_TEST_TIMEOUT_SEC = 1.0\n"
+        "class _FakeKw:\n"
+        "    def __init__(self, appkey, secretkey, account, mode, timeout=12.0):\n"
+        "        self.appkey = appkey\n"
+        "        self.mode = mode\n"
+        "    def issue_token(self):\n"
+        "        if 'FAILTOKEN' in self.appkey:\n"
+        "            raise _ba.BrokerError('키움 접근토큰 발급', 401, '8005', '앱키 확인: ' + self.appkey, broker_id='kiwoom')\n"
+        "        return 'tok'\n"
+        "    def get_quote(self, code):\n"
+        "        if 'FAILQUOTE' in self.appkey:\n"
+        "            raise _ba.BrokerError('현재가', 200, '1700', '조회 한도 초과', broker_id='kiwoom')\n"
+        "        return {'code': code, 'name': '삼성전자', 'price': 71200}\n"
+        "    def get_balance(self):\n"
+        "        if 'SLOWBAL' in self.appkey:\n"
+        "            time.sleep(3)\n"
+        "        return {'cash': 10000000, 'orderable_cash': 9500000, 'holdings': [{'code': '005930'}]}\n"
+        "def _fake_factory(appkey, secretkey, account, mode, timeout=12.0):\n"
+        "    return _FakeKw(appkey, secretkey, account, mode, timeout=timeout)\n"
+        "_w._make_kiwoom_adapter = _fake_factory\n"
+        "sys.exit(_w.main(sys.argv[1:]))\n"
+    ) % HERE
+
+    kw_port = PORT + 16
+    kw_run = os.path.join(WORK, "kiwoomui")
+    shutil.rmtree(kw_run, ignore_errors=True)
+    os.makedirs(kw_run, exist_ok=True)
+    shutil.copyfile(os.path.join(WORK, "run", "watchlist.json"), os.path.join(kw_run, "watchlist.json"))
+    env_kw = dict(ENV)
+    for _k in ("OTAKU_SERVER_MODE", "OTAKU_LIVE_TRADING_ENABLED", "OTAKU_SERVER_ALLOW_REAL_KEYS",
+               "OTAKU_ALLOW_ADMIN_REAL_ORDERS"):
+        env_kw.pop(_k, None)
+    env_kw["KIS_KEYS_FILE"] = os.path.join(kw_run, ".kis_keys.json")
+    kw_base = f"http://127.0.0.1:{kw_port}"
+    proc_kw = subprocess.Popen(
+        [sys.executable, "-c", _BOOT, "--port", str(kw_port), "--strict-port", "--data-dir", kw_run,
+         "--watchlist", os.path.join(kw_run, "watchlist.json"), "--mock-base", MOCK_BASE, "--no-browser"],
+        env=env_kw, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def kreq(path, data=None, headers=None, method=None):
+        h = {"Content-Type": "application/json"}
+        if headers:
+            h.update(headers)
+        body = json.dumps(data).encode() if data is not None else None
+        rq = urllib.request.Request(kw_base + path, data=body, headers=h,
+                                    method=method or ("POST" if body is not None else "GET"))
+        try:
+            with urllib.request.urlopen(rq, timeout=15) as r:
+                return r.status, json.loads(r.read().decode() or "{}"), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read().decode() or "{}"), dict(e.headers)
+            except ValueError:
+                return e.code, {}, {}
+
+    try:
+        if not wait_http(kw_base + "/api/health"):
+            check("PR #221 가짜 키움 어댑터 전용 서버 기동", False)
+        else:
+            ids = {}
+            for nm, key in (("OK", "KWOKKEY-1111-A"), ("TOK", "KWFAILTOKEN-2222-B"),
+                            ("QUO", "KWFAILQUOTE-3333-C"), ("SLOW", "KWSLOWBAL-4444-D")):
+                st_i, j_i, _ = kreq("/api/keys", {"action": "save_account", "select": False, "account": {
+                    "kind": "paper", "broker": "kiwoom", "label": "키움 " + nm,
+                    "app_key": key, "app_secret": "SEC-" + nm + "-9999", "account": "12345678-90"}})
+                ids[nm] = ((j_i.get("saved") or {}).get("id")) if isinstance(j_i, dict) else None
+            st_r, j_r, _ = kreq("/api/keys", {"action": "save_account", "select": False, "account": {
+                "kind": "real", "broker": "kiwoom", "label": "키움 실전",
+                "app_key": "KWOKREAL-5555-E", "app_secret": "SEC-REAL-8888", "account": "98765432-01"}})
+            real_id = ((j_r.get("saved") or {}).get("id")) if isinstance(j_r, dict) else None
+
+            st1, j1, _ = kreq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["OK"]})
+            raw_absent = "KWOKKEY-1111-A" not in json.dumps(j1, ensure_ascii=False) and "SEC-OK-9999" not in json.dumps(j1, ensure_ascii=False)
+            check("PR #221 HTTP 연결 테스트 성공 — 200 · ok=true · token_ok·quote_ok(71200·삼성전자)·balance_ok(cash 10000000) · 키 원문 비노출",
+                  st1 == 200 and j1.get("ok") is True and j1.get("token_ok") is True
+                  and j1.get("quote_ok") is True and j1.get("quote_price") == 71200
+                  and j1.get("quote_name") == "삼성전자" and j1.get("balance_ok") is True
+                  and j1.get("cash") == 10000000 and j1.get("kind") == "paper" and j1.get("mode") == "paper"
+                  and j1.get("broker") == "kiwoom" and raw_absent
+                  and j1.get("account_label") == "키움 OK",
+                  f"st={st1} ok={j1.get('ok')} price={j1.get('quote_price')} cash={j1.get('cash')}")
+            st2, j2, _ = kreq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["TOK"]})
+            check("PR #221 HTTP 토큰 실패 — 200 · ok=false · token_ok=false · error_code=8005 · error_msg에 앱키 원문 없음(*** 마스킹)",
+                  st2 == 200 and j2.get("ok") is False and j2.get("token_ok") is False
+                  and j2.get("error_code") == "8005" and "토큰 발급 실패" in str(j2.get("error_msg"))
+                  and "KWFAILTOKEN-2222-B" not in json.dumps(j2, ensure_ascii=False)
+                  and "***" in str(j2.get("error_msg")), str(j2.get("error_msg"))[:120])
+            st3, j3, _ = kreq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["QUO"]})
+            check("PR #221 HTTP 현재가 실패 — ok=false · token_ok=true · quote_ok=false · balance_ok=true · error_code=1700",
+                  st3 == 200 and j3.get("ok") is False and j3.get("token_ok") is True
+                  and j3.get("quote_ok") is False and j3.get("balance_ok") is True
+                  and j3.get("error_code") == "1700")
+            st4, j4, _ = kreq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["SLOW"]})
+            check("PR #221 HTTP 타임아웃 — 기본 12초 대신 시험용 1초 제한에서 500 대신 200 · ok=false · error_code=timeout",
+                  st4 == 200 and j4.get("ok") is False and j4.get("error_code") == "timeout"
+                  and int(j4.get("elapsed_ms") or 0) < 3000, f"elapsed={j4.get('elapsed_ms')}")
+            st5, j5, _ = kreq("/api/broker/kiwoom/test", {"kind": "real", "id": real_id})
+            check("PR #221 HTTP 실계좌 키움 연결 테스트(로컬 PC 기본값 — 잠금 아님) — mode=real로 동작 · ok=true",
+                  st5 == 200 and j5.get("ok") is True and j5.get("mode") == "real" and j5.get("kind") == "real")
+    finally:
+        proc_kw.terminate()
+        try:
+            proc_kw.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc_kw.kill()
+
+    # 6) remote_guard — admin 모의 허용 · 실계좌는 allow_real_keys 스위치 ON일 때만 · viewer/비로그인 차단
+    sl = __import__("server_lock")
+    sl.reset_runtime_switches()
+    try:
+        d_paper = rg.check_remote_access("POST", "/api/broker/kiwoom/test", "admin", {"kind": "paper"}, is_remote=True)
+        d_real_off = rg.check_remote_access("POST", "/api/broker/kiwoom/test", "admin", {"kind": "real"}, is_remote=True)
+        d_viewer = rg.check_remote_access("POST", "/api/broker/kiwoom/test", "viewer", {"kind": "paper"}, is_remote=True)
+        d_none = rg.check_remote_access("POST", "/api/broker/kiwoom/test", None, {"kind": "paper"}, is_remote=True)
+        sl.set_switch("allow_real_keys", True)
+        d_real_on = rg.check_remote_access("POST", "/api/broker/kiwoom/test", "admin", {"kind": "real"}, is_remote=True)
+        d_real_on_viewer = rg.check_remote_access("POST", "/api/broker/kiwoom/test", "viewer", {"kind": "real"}, is_remote=True)
+        check("PR #221 remote_guard — admin 모의 연결 테스트 허용 · 실계좌는 allow_real_keys 스위치 OFF면 차단/ON이면 허용 · viewer·비로그인 차단",
+              d_paper.allowed and not d_real_off.allowed
+              and d_real_off.reason_code == "remote_kiwoom_real_test_blocked"
+              and d_real_on.allowed and d_real_on.reason_code == "remote_admin_real_keys_allowed"
+              and not d_viewer.allowed and not d_none.allowed and not d_real_on_viewer.allowed)
+    finally:
+        sl.set_switch("allow_real_keys", False)
+        sl.reset_runtime_switches()
+
+    # 7) 인증 서버(서버 모드 · admin/viewer) — 비로그인 401 · viewer 403 · 서버 모드 실계좌 잠금 403 · 원격 admin 모의 허용
+    auth_port = PORT + 17
+    auth_run = os.path.join(WORK, "kiwoomui_auth")
+    shutil.rmtree(auth_run, ignore_errors=True)
+    os.makedirs(auth_run, exist_ok=True)
+    shutil.copyfile(os.path.join(kw_run, "watchlist.json"), os.path.join(auth_run, "watchlist.json"))
+    admin_pw, viewer_pw = "KwAdmin-2468", "KwViewer-1357"
+    env_au = dict(env_kw)
+    for _k in ("OTAKU_SERVER_ALLOW_REAL_KEYS", "OTAKU_ALLOW_ADMIN_REAL_ORDERS"):
+        env_au.pop(_k, None)
+    env_au.update({"OTAKU_SERVER_MODE": "1", "OTAKU_LIVE_TRADING_ENABLED": "false",
+                   "KIS_DASH_LOCAL_BYPASS": "0", "OTAKU_ADMIN_PASSWORD": admin_pw,
+                   "OTAKU_VIEWER_PASSWORD": viewer_pw,
+                   "OTAKU_CLOUDFLARED": os.path.join(auth_run, "missing-cloudflared"),
+                   "KIS_KEYS_FILE": os.path.join(kw_run, ".kis_keys.json")})
+    au_base = f"http://127.0.0.1:{auth_port}"
+    proc_au = subprocess.Popen(
+        [sys.executable, "-c", _BOOT, "--port", str(auth_port), "--strict-port", "--no-local-bypass",
+         "--data-dir", auth_run, "--watchlist", os.path.join(auth_run, "watchlist.json"),
+         "--mock-base", MOCK_BASE, "--no-browser"],
+        env=env_au, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def areq(path, data=None, cookie=None, remote=False, method=None):
+        h = {"Content-Type": "application/json"}
+        if remote:
+            h["CF-Connecting-IP"] = "203.0.113.77"
+            h["X-Forwarded-For"] = "203.0.113.77"
+        if cookie:
+            h["Cookie"] = cookie
+        body = json.dumps(data).encode() if data is not None else None
+        rq = urllib.request.Request(au_base + path, data=body, headers=h,
+                                    method=method or ("POST" if body is not None else "GET"))
+        try:
+            with urllib.request.urlopen(rq, timeout=15) as r:
+                return r.status, json.loads(r.read().decode() or "{}"), dict(r.headers)
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read().decode() or "{}"), dict(e.headers)
+            except ValueError:
+                return e.code, {}, {}
+
+    try:
+        if not wait_http(au_base + "/api/health"):
+            check("PR #221 인증 서버 기동(서버 모드 · admin/viewer)", False)
+        else:
+            st_a1, j_a1, _ = areq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["OK"]})
+            st_al, j_al, h_al = areq("/api/auth/login", {"visitor_name": "키움관리자", "password": admin_pw})
+            ack = (h_al.get("Set-Cookie") or "").split(";")[0].strip()
+            st_vl, j_vl, h_vl = areq("/api/auth/login", {"visitor_name": "키움조회자", "password": viewer_pw})
+            vck = (h_vl.get("Set-Cookie") or "").split(";")[0].strip()
+            st_a2, j_a2, _ = areq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["OK"]}, cookie=vck)
+            st_a3, j_a3, _ = areq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["OK"]}, cookie=ack)
+            st_a4, j_a4, _ = areq("/api/broker/kiwoom/test", {"kind": "real", "id": real_id}, cookie=ack)
+            st_a5, j_a5, _ = areq("/api/broker/kiwoom/test", {"kind": "real", "id": real_id}, cookie=ack, remote=True)
+            st_a6, j_a6, _ = areq("/api/broker/kiwoom/test", {"kind": "paper", "id": ids["OK"]}, cookie=ack, remote=True)
+            check("PR #221 권한 가드 — 비로그인 401 · viewer 403 · 서버 모드 admin 실계좌 잠금 403(live_trading_locked) · admin 모의 200(로컬·원격) · 원격 admin 실계좌 403(remote_kiwoom_real_test_blocked)",
+                  st_al == 200 and j_al.get("role") == "admin" and st_vl == 200
+                  and st_a1 == 401 and st_a2 == 403 and st_a3 == 200 and j_a3.get("ok") is True
+                  and st_a4 == 403 and j_a4.get("live_trading_locked") is True
+                  and st_a5 == 403 and j_a5.get("reason_code") == "remote_kiwoom_real_test_blocked"
+                  and st_a6 == 200 and j_a6.get("ok") is True,
+                  f"st={st_a1}/{st_a2}/{st_a3}/{st_a4}/{st_a5}/{st_a6}")
+    finally:
+        proc_au.terminate()
+        try:
+            proc_au.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc_au.kill()
+        shutil.rmtree(kw_run, ignore_errors=True)
+        shutil.rmtree(auth_run, ignore_errors=True)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -4931,6 +5333,7 @@ def main():
         t_pr5180_bars_cache_stats(run)
         t_pr5341_nightly_skip_key()
         t_pr7173_manual_minute_all()
+        t_pr221_kiwoom_settings_ui(run)
     finally:
         dash.terminate()
         mock.terminate()

@@ -362,6 +362,129 @@ def real_keys_access_allowed(role=None):
     return not real_keys_locked(role)
 
 
+# ---------------------------------------------------------------- PR #221 키움증권 연결 테스트
+KIWOOM_TEST_TIMEOUT_SEC = 12.0
+KIWOOM_TEST_QUOTE_CODE = "005930"
+
+
+def _mask_tail(value):
+    """계좌번호 등 민감값은 끝 4자리만 보여 준다(원문 비노출)."""
+    s = str(value or "").strip()
+    if not s:
+        return "미등록"
+    return f"끝 4자리 {s[-4:]}"
+
+
+def _redact_secret_text(text, secrets=()):
+    """오류 문구에 키 원문이 섞여 나오지 않도록 가린다."""
+    out = str(text or "")
+    for sec in secrets or ():
+        s = str(sec or "").strip()
+        if s and len(s) >= 4:
+            out = out.replace(s, "***")
+    return out
+
+
+def _make_kiwoom_adapter(appkey, secretkey, account, mode, timeout=KIWOOM_TEST_TIMEOUT_SEC):
+    """키움 어댑터 생성 지점 — 시험에서는 이 함수를 바꿔 끼운다."""
+    import kiwoom_broker
+    return kiwoom_broker.KiwoomBrokerAdapter(appkey=appkey, secretkey=secretkey,
+                                             account=account, mode=mode, timeout=timeout)
+
+
+def run_kiwoom_connection_test(appkey, secretkey, account, kind="paper",
+                               timeout=None, factory=None):
+    """키움증권 연결 테스트 — ① 토큰 발급 ② 삼성전자 현재가 ③ 잔고 조회만 한다(주문 TR 호출 없음).
+
+    사람이 읽기 쉬운 한국어 JSON dict 를 돌려준다. 키 원문은 응답·로그 어디에도 넣지 않는다.
+    """
+    tmo = float(timeout if timeout is not None else KIWOOM_TEST_TIMEOUT_SEC)
+    if tmo <= 0:
+        tmo = KIWOOM_TEST_TIMEOUT_SEC
+    mode = "real" if str(kind or "").strip().lower() == "real" else "paper"
+    t0 = time.time()
+    out = {
+        "ok": False, "broker": "kiwoom", "mode": mode,
+        "token_ok": False, "quote_ok": False, "quote_price": 0, "quote_name": "",
+        "balance_ok": False, "cash": 0, "orderable_cash": 0, "holdings_count": 0,
+        "error_code": "", "error_msg": "", "error": "", "elapsed_ms": 0,
+    }
+    box = {}
+
+    def _step_error(exc, prefix):
+        code = str(getattr(exc, "code", "") or "")
+        status = int(getattr(exc, "status", 0) or 0)
+        detail = _redact_secret_text(str(exc) or type(exc).__name__, (appkey, secretkey))
+        msg = f"{prefix}: {detail}"
+        if code:
+            msg += f" (코드 {code})"
+        elif status:
+            msg += f" (HTTP {status})"
+        return code, msg
+
+    def _work():
+        try:
+            maker = factory or _make_kiwoom_adapter
+            adapter = maker(appkey, secretkey, account, mode, timeout=tmo)
+        except Exception as e:
+            box["fatal"] = e
+            return
+        try:
+            adapter.issue_token()
+            box["token_ok"] = True
+        except Exception as e:
+            box["token_err"] = e
+            return
+        try:
+            box["quote"] = adapter.get_quote(KIWOOM_TEST_QUOTE_CODE) or {}
+        except Exception as e:
+            box["quote_err"] = e
+        try:
+            box["balance"] = adapter.get_balance() or {}
+        except Exception as e:
+            box["balance_err"] = e
+
+    th = threading.Thread(target=_work, name="kiwoom-conn-test", daemon=True)
+    th.start()
+    th.join(tmo)
+    out["elapsed_ms"] = int(max(0.0, time.time() - t0) * 1000)
+    if th.is_alive():
+        out["error_code"] = "timeout"
+        out["error_msg"] = f"{tmo:g}초 안에 키움증권 연결 테스트가 끝나지 않았습니다. 네트워크·허용 IP·키 설정을 확인해 주세요."
+        out["error"] = out["error_msg"]
+        out["message"] = "키움증권 연결 실패 — " + out["error_msg"]
+        return out
+    if "fatal" in box:
+        out["error_code"], out["error_msg"] = _step_error(box["fatal"], "어댑터 준비 실패")
+    elif "token_err" in box:
+        out["error_code"], out["error_msg"] = _step_error(box["token_err"], "토큰 발급 실패")
+    out["token_ok"] = bool(box.get("token_ok"))
+    if isinstance(box.get("quote"), dict):
+        q = box["quote"]
+        out["quote_ok"] = True
+        out["quote_price"] = _int(q.get("price"))
+        out["quote_name"] = str(q.get("name") or "")
+    elif "quote_err" in box and not out["error_msg"]:
+        out["error_code"], out["error_msg"] = _step_error(box["quote_err"], "현재가 조회 실패")
+    if isinstance(box.get("balance"), dict):
+        b = box["balance"]
+        out["balance_ok"] = True
+        out["cash"] = _int(b.get("cash"))
+        out["orderable_cash"] = _int(b.get("orderable_cash"))
+        out["holdings_count"] = len(b.get("holdings") or [])
+    elif "balance_err" in box and not out["error_msg"]:
+        out["error_code"], out["error_msg"] = _step_error(box["balance_err"], "잔고 조회 실패")
+    out["ok"] = bool(out["token_ok"] and out["quote_ok"] and out["balance_ok"])
+    if out["ok"]:
+        nm = out["quote_name"] or "삼성전자"
+        out["message"] = (f"키움증권 연결 정상 — 토큰 발급 · {nm} 현재가 {out['quote_price']:,}원 · "
+                          f"예수금 {out['cash']:,}원")
+    else:
+        out["error"] = out["error_msg"] or "키움증권 연결 테스트에 실패했습니다."
+        out["message"] = "키움증권 연결 실패 — " + out["error"]
+    return out
+
+
 def live_lock_reason(role=None):
     """실전 잠금 사유 코드 — 잠금이 아니면 빈 문자열."""
     if server_lock is not None:
@@ -11822,6 +11945,23 @@ table.acct-table.dt{width:max-content;table-layout:auto}
 .acct-table .acct-key,.acct-table .acct-secret{color:#e4ebf2;font-variant-numeric:tabular-nums}
 .acct-table .acct-kind{color:#becad8}
 .acct-table .acct-acc{color:#96a6b8;font-size:10.5px;font-variant-numeric:tabular-nums}
+/* PR #221: 증권사 선택(한국투자증권/키움증권) · 증권사 배지 · 키움 [연결 테스트] 버튼 · 결과 상자 */
+.key-row select{width:100%;padding:2px 5px;font-size:11px}
+.settings-stack.keys-cols .key-row select{width:100%;max-width:300px;padding:4px 7px;min-width:0;box-sizing:border-box}
+.settings-stack.keys-cols .key-row[hidden],.settings-stack.keys-cols .key-status[hidden],.settings-stack.keys-cols .kw-note[hidden],.ktest-result[hidden]{display:none!important}
+.settings-stack.keys-cols .kw-note{margin:0 0 4px 82px;font-size:12px;line-height:1.45;color:#9aa4af;white-space:normal;overflow-wrap:anywhere}
+.acct-nm-main{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-nm-sub{display:flex;align-items:center;gap:4px;margin-top:2px;min-height:18px}
+.acct-broker-badge{display:inline-block;border:1px solid var(--line2);border-radius:3px;padding:0 5px;font-size:12px;line-height:1.45;font-weight:600;white-space:nowrap;vertical-align:middle}
+.acct-broker-badge.b-kis{color:#9db2c8;background:#141a21;border-color:#3a4654}
+.acct-broker-badge.b-kiwoom{color:#ffd28a;background:#2a2113;border-color:#7a5a2a}
+.settings-stack.keys-cols .acct-table .acct-name .acct-ktest{padding:1px 6px;font-size:12px;line-height:1.4;white-space:nowrap;margin-left:0}
+.ktest-result{margin:6px 0 2px;padding:6px 9px;border:1px solid var(--line2);border-radius:6px;background:#10151b;font-size:12px;line-height:1.55;white-space:normal;overflow-wrap:anywhere}
+.ktest-result.ok{border-color:#2f6b57;background:#12241d;color:#c9efe0}
+.ktest-result.bad{border-color:#8a3f49;background:#2a1418;color:#f2cdd1}
+.ktest-result.pending{color:#cbbba4}
+.ktest-result b{font-weight:600}
+.ktest-result .kr-line{display:block}
 .acct-empty{font-size:11px;color:#9aa4af;padding:8px 9px;border:1px dashed #3a4656;border-radius:4px;background:#0e1318}
 /* #914: 토큰 초기화 — 경고성 앰버 색 + 평소 사용 금지 안내 */
 .btn.warn{background:#241d12;border-color:#6b5626;color:#e0b050}
@@ -14295,7 +14435,8 @@ __FOUR_SLOT_UI_BODY__
       </div>
       <div class="settings-stack keys-cols">
         <div class="gbox gbox-paper">
-          <div class="grp"><span class="paper-flag">모의</span>모의투자 계좌 <span class="sub">한국투자 모의투자 — 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
+          <div class="grp"><span class="paper-flag">모의</span>모의투자 계좌 <span class="sub">한국투자증권·키움증권 — 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
+          <div class="key-row"><label for="keyPaperBroker">증권사</label><select id="keyPaperBroker" title="이 계좌를 저장할 증권사를 고릅니다 (한국투자증권 / 키움증권)"><option value="kis" selected>한국투자증권</option><option value="kiwoom">키움증권</option></select></div>
           <div class="key-row"><label for="keyPaperLabel">계좌 이름</label><input type="text" class="short" id="keyPaperLabel" placeholder="예: 모의 1차" maxlength="30" autocomplete="off"></div>
           <div class="key-row"><label for="keyPaperAppKey">App Key</label><input type="password" id="keyPaperAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperAppKey">미등록</div>
@@ -14305,11 +14446,14 @@ __FOUR_SLOT_UI_BODY__
           <div class="key-status none" id="stPaperAccount">미등록</div>
           <div class="key-row hts-row"><label for="keyPaperHtsId">HTS ID (체결통보용 · 선택)</label><input type="text" class="short" id="keyPaperHtsId" placeholder="체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작" maxlength="64" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stPaperHtsId">미등록</div>
+          <div class="kw-note" id="keyPaperKwNote" hidden>키움증권은 HTS ID 없이 App Key · App Secret · 계좌번호만 저장합니다 (실시간 체결통보는 추후 지원)</div>
           <div class="savebar"><button class="btn primary xs" id="btnSavePaperAcct">모의 계좌 저장</button><button class="btn ghost xs" id="btnNewPaperAcct">새 계좌로 추가</button><span class="msg" id="paperAcctMsg"></span></div>
           <div class="acct-list" id="acctListPaper"></div>
+          <div class="ktest-result" id="ktestResultPaper" hidden></div>
         </div>
         <div class="gbox gbox-real">
-          <div class="grp"><span class="real-flag">실전</span>실전투자 계좌 <span class="sub">실전 매매 + 시세 조회 전용 실전키 — 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
+          <div class="grp"><span class="real-flag">실전</span>실전투자 계좌 <span class="sub">한국투자증권·키움증권 — 실전 매매 + 시세 조회 전용 실전키 · 여러 계좌를 저장하고 체크로 주문 대상·[기본 지정]으로 기본 조회·주문 계좌를 고릅니다</span></div>
+          <div class="key-row"><label for="keyRealBroker">증권사</label><select id="keyRealBroker" title="이 계좌를 저장할 증권사를 고릅니다 (한국투자증권 / 키움증권)"><option value="kis" selected>한국투자증권</option><option value="kiwoom">키움증권</option></select></div>
           <div class="key-row"><label for="keyRealLabel">계좌 이름</label><input type="text" class="short" id="keyRealLabel" placeholder="예: 실전 1차" maxlength="30" autocomplete="off"></div>
           <div class="key-row"><label for="keyRealAppKey">App Key</label><input type="password" id="keyRealAppKey" placeholder="새 값 입력" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealAppKey">미등록</div>
@@ -14319,14 +14463,17 @@ __FOUR_SLOT_UI_BODY__
           <div class="key-status none" id="stRealAccount">미등록</div>
           <div class="key-row hts-row"><label for="keyRealHtsId">HTS ID (체결통보용 · 선택)</label><input type="text" class="short" id="keyRealHtsId" placeholder="체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작" maxlength="64" autocomplete="off" spellcheck="false"></div>
           <div class="key-status none" id="stRealHtsId">미등록</div>
+          <div class="kw-note" id="keyRealKwNote" hidden>키움증권은 HTS ID 없이 App Key · App Secret · 계좌번호만 저장합니다 (실시간 체결통보는 추후 지원)</div>
           <div class="savebar"><button class="btn primary xs" id="btnSaveRealAcct">실전 계좌 저장</button><button class="btn ghost xs" id="btnNewRealAcct">새 계좌로 추가</button><span class="msg" id="realAcctMsg"></span></div>
           <div class="acct-list" id="acctListReal"></div>
+          <div class="ktest-result" id="ktestResultReal" hidden></div>
         </div>
         <p class="keys-note">
           <span>· 입력한 키는 이 PC의 키 보관함에만 저장되고(외부로 나가지 않음) 환경변수보다 우선 적용됩니다. 저장된 원문은 다시 화면에 보여 주지 않고 <b>등록됨(끝 4자리)</b>만 표시합니다.</span>
           <span>· 계좌를 저장하면 캐시된 접근토큰을 즉시 폐기해 재시작 없이 새 키로 바로 토큰을 발급받습니다.</span>
           <span>· 같은 이름·다른 이름으로 여러 계좌를 등록해 체크(주문 대상)·[기본 지정](기본 조회·주문 계좌)으로 바꿔 가며 가상 연습·모의·실전을 동시에 실행할 수 있습니다.</span>
           <span>· HTS ID(체결통보용 · 선택): 입력하면 이 계좌의 실시간 체결통보(실전 H0STCNI0 · 모의 H0STCNI9)를 받아 대시보드에 바로 표시합니다. 체결통보 수신을 원하면 입력 · 비워도 주문/조회 정상 동작합니다.</span>
+          <span>· <b>키움증권</b>: 증권사에서 <b>키움증권</b>을 고르고 App Key · App Secret · 계좌번호를 저장한 뒤 계좌 행의 <b>[연결 테스트]</b> 버튼을 누르면 토큰 발급 → 삼성전자 현재가 → 잔고 조회까지 한 번에 확인합니다(주문은 하지 않습니다).</span>
         </p>
       </div>
     </div>
@@ -28544,6 +28691,59 @@ applyLeftStratH(LEFT_STRAT_H);
 /* ---------- 8번: 복수 계좌 키 저장 리스트 · 선택 적용 UI ---------- */
 let KEYS_EDIT = {paper: null, real: null};
 let KEYS_RAW = {accounts: {}, token_cache: {}};
+function acctBrokerOf(a){
+  return String((a && a.broker) || "kis").toLowerCase() === "kiwoom" ? "kiwoom" : "kis";
+}
+function acctBrokerBadgeHtml(a){
+  return acctBrokerOf(a) === "kiwoom"
+    ? `<span class="acct-broker-badge b-kiwoom" title="증권사: 키움증권">키움</span>`
+    : `<span class="acct-broker-badge b-kis" title="증권사: 한국투자증권">한투</span>`;
+}
+function syncBrokerForm(kind){
+  const pfx = kind === "paper" ? "Paper" : "Real";
+  const sel = $("key" + pfx + "Broker");
+  const isKw = !!(sel && sel.value === "kiwoom");
+  const htsInp = $("key" + pfx + "HtsId");
+  const htsRow = htsInp ? htsInp.closest(".key-row") : null;
+  if (htsRow) htsRow.hidden = isKw;
+  const htsSt = $("st" + pfx + "HtsId"); if (htsSt) htsSt.hidden = isKw;
+  const note = $("key" + pfx + "KwNote"); if (note) note.hidden = !isKw;
+}
+function fmtKrwTest(n){ const v = Number(n || 0); return v.toLocaleString("ko-KR") + "원"; }
+async function runKiwoomTest(kind, id, btn){
+  const pfx = kind === "paper" ? "Paper" : "Real";
+  const box = $("ktestResult" + pfx);
+  const rows = ((KEYS_RAW.accounts || {})[kind] || {}).accounts || [];
+  const row = rows.find(x => x.id === id) || {};
+  const who = (row.label || id);
+  const oldTxt = btn ? btn.textContent : "";
+  if (btn){ btn.disabled = true; btn.textContent = "테스트 중…"; }
+  if (box){ box.hidden = false; box.className = "ktest-result pending";
+    box.textContent = `키움증권 연결 테스트 중… (${who}) — 토큰 발급 → 삼성전자 현재가 → 잔고 조회`; }
+  try{
+    const resp = await fetch("/api/broker/kiwoom/test", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({kind, id})});
+    let r = {};
+    try{ r = await resp.json(); }catch(e){}
+    if (!resp.ok) throw new Error(r.error || ("요청 실패 (HTTP " + resp.status + ")"));
+    const ok = !!r.ok;
+    if (box){
+      box.className = "ktest-result " + (ok ? "ok" : "bad");
+      box.innerHTML = `<b>${ok ? "✅ 키움증권 연결 정상" : "❌ 키움증권 연결 실패"}</b> — ${esc(r.account_label || who)}`
+        + `<span class="kr-line">· 토큰 발급: ${r.token_ok ? "성공" : "실패"}</span>`
+        + `<span class="kr-line">· 현재가(삼성전자): ${r.quote_ok ? ("성공 · " + esc(r.quote_name || "삼성전자") + " " + fmtKrwTest(r.quote_price)) : "실패"}</span>`
+        + `<span class="kr-line">· 잔고: ${r.balance_ok ? ("성공 · 예수금 " + fmtKrwTest(r.cash)) : "실패"}</span>`
+        + (r.error_msg ? `<span class="kr-line">· 원인: ${esc(r.error_msg)}${r.error_code ? " (코드 " + esc(r.error_code) + ")" : ""}</span>` : "")
+        + `<span class="kr-line">· ${Number(r.elapsed_ms || 0)}ms · 주문은 하지 않았습니다</span>`;
+    }
+    toast(r.message || (ok ? "키움증권 연결 정상" : (r.error_msg || "키움증권 연결 실패")), !ok);
+  }catch(e){
+    if (box){ box.className = "ktest-result bad"; box.textContent = "❌ 키움증권 연결 테스트 실패 — " + e.message; }
+    toast(e.message, true);
+  }finally{
+    if (btn){ btn.disabled = false; btn.textContent = oldTxt || "연결 테스트"; }
+  }
+}
 function acctRowHtml(kind, a){
   // #3359~#3362·#3377·#3381·#3388·#3408: 주문 대상(체크+포함/제외) · 기본 조회·주문(기본 사용 중/기본 지정) · 수정/삭제(맨 오른쪽, 수정·삭제만)
   const kindLabel = kind === "real" ? "실전" : "모의";
@@ -28551,10 +28751,13 @@ function acctRowHtml(kind, a){
   const baseCell = a.active
     ? `<span class="cand-tag t1 acct-base-on" title="잔고·시세·호가 기본 조회와 계좌 미지정 주문의 기준 계좌입니다">기본 사용 중</span>`
     : `<button class="btn ghost xs" data-act="use" data-kind="${kind}" data-id="${esc(a.id)}" title="잔고·시세·호가 기본 조회와 계좌 미지정 주문의 기준 계좌로 지정합니다">기본 지정</button>`;
+  const ktestBtn = acctBrokerOf(a) === "kiwoom"
+    ? `<button class="btn ghost xs acct-ktest" data-act="ktest" data-kind="${kind}" data-id="${esc(a.id)}" title="키움증권 연결 테스트 — 토큰 발급 · 삼성전자 현재가 · 잔고 조회만 확인합니다 (주문 없음)">연결 테스트</button>`
+    : ``;
   return `<tr class="acct-tr${a.active ? " on" : ""}" data-id="${esc(a.id)}" data-kind="${kind}">
     <td class="c-chk c-target ctr"><label class="acct-target-lbl"><input type="checkbox" class="acct-en" data-kind="${kind}" data-id="${esc(a.id)}" ${on ? "checked" : ""} title="주문 대상 — 체크하면 이 계좌가 주문 대상에 포함됩니다(복수 체크 시 동시 주문)"><span class="acct-target-txt ${on ? "on" : "off"}">${on ? "포함" : "제외"}</span></label></td>
     <td class="acct-kind ctr">${kindLabel}</td>
-    <td class="acct-name"><span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer;font-weight:500;color:#dfe5ee">${esc(a.label || a.id)}</span> <span class="acct-acc">${esc(a.account || "")}</span></td>
+    <td class="acct-name"><span class="acct-nm-main"><span class="lbl" title="누르면 이 계좌를 수정합니다" style="cursor:pointer;font-weight:500;color:#dfe5ee">${esc(a.label || a.id)}</span> <span class="acct-acc">${esc(a.account || "")}</span></span><span class="acct-nm-sub">${acctBrokerBadgeHtml(a)}${ktestBtn}</span></td>
     <td class="acct-key" title="API 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_key || "미등록")}</td>
     <td class="acct-secret" title="API 시크릿 키 원문은 저장소에만 있고 화면에는 끝 4자리만 표시합니다">${esc(a.app_secret || "미등록")}</td>
     <td class="acct-base ctr">${baseCell}</td>
@@ -28618,6 +28821,10 @@ function paintAcctList(kind, info){
       const row = el.closest("tr.acct-tr") || el.closest(".acct-row");
       const kind2 = el.dataset.kind || kind; const id = el.dataset.id || (row && row.dataset.id);
       const act = el.dataset.act || "edit";
+      if (act === "ktest"){
+        runKiwoomTest(kind2, id, el);
+        return;
+      }
       if (act === "use"){
         try{ const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"select_account", kind:kind2, id})});
           toast(r.message || "계좌를 선택했습니다."); loadKeys(); refresh(); try { refreshWsChip(); } catch(e){} }catch(e){ toast(e.message, true); }
@@ -28633,6 +28840,8 @@ function paintAcctList(kind, info){
         if ($("key"+pfx+"Label")) $("key"+pfx+"Label").value = a.label || "";
         if ($("key"+pfx+"Account")) $("key"+pfx+"Account").value = "";
         if ($("key"+pfx+"HtsId")) $("key"+pfx+"HtsId").value = "";
+        const brEl = $("key"+pfx+"Broker"); if (brEl) brEl.value = acctBrokerOf(a);
+        syncBrokerForm(kind2);
         if ($(kind2+"AcctMsg")) $(kind2+"AcctMsg").textContent = `'${a.label || id}' 수정 중 — 새로 넣을 값만 입력하세요 (빈 칸은 그대로)`;
       }
     };
@@ -28640,13 +28849,14 @@ function paintAcctList(kind, info){
 }
 async function saveAcct(kind){
   const pfx = kind === "paper" ? "Paper" : "Real";
+  const broker = ((($("key"+pfx+"Broker") || {}).value || "kis") === "kiwoom") ? "kiwoom" : "kis";
   const label = ($("key"+pfx+"Label") || {}).value || "";
   const appKey = ($("key"+pfx+"AppKey") || {}).value || "";
   const secret = ($("key"+pfx+"AppSecret") || {}).value || "";
   const acct = ($("key"+pfx+"Account") || {}).value || "";
-  const htsId = ($("key"+pfx+"HtsId") || {}).value || "";
+  const htsId = broker === "kiwoom" ? "" : (($("key"+pfx+"HtsId") || {}).value || "");
   if (!label.trim() && !appKey.trim() && !secret.trim() && !acct.trim() && !htsId.trim()){ toast("저장할 계좌 이름이나 키 값이 없습니다.", true); return; }
-  const acc = {kind, label: label.trim(), app_key: appKey.trim(), app_secret: secret.trim(), account: acct.trim(), hts_id: htsId.trim()};
+  const acc = {kind, broker, label: label.trim(), app_key: appKey.trim(), app_secret: secret.trim(), account: acct.trim(), hts_id: htsId.trim()};
   if (KEYS_EDIT[kind]) acc.id = KEYS_EDIT[kind];
   try{
     const r = await api("/api/keys", {method:"POST", body:JSON.stringify({action:"save_account", account: acc, select: true})});
@@ -28654,6 +28864,7 @@ async function saveAcct(kind){
     if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "저장 완료 · " + new Date().toLocaleTimeString("ko-KR");
     ["Label","AppKey","AppSecret","Account","HtsId"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
     KEYS_EDIT[kind] = null;
+    syncBrokerForm(kind);
     const nextEl = $("key"+pfx+"Label"); if (nextEl) try { nextEl.focus(); } catch(e){}
     loadKeys(); refresh(); try { refreshWsChip(); } catch(e){}
   }catch(e){ toast(e.message, true); if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "저장 실패: " + e.message; }
@@ -28664,11 +28875,19 @@ function resetAcctForm(kind){
   const pfx = kind === "paper" ? "Paper" : "Real";
   KEYS_EDIT[kind] = null;
   ["Label","AppKey","AppSecret","Account","HtsId"].forEach(x => { const el = $("key"+pfx+x); if (el) el.value = ""; });
+  const brEl = $("key"+pfx+"Broker"); if (brEl) brEl.value = "kis";
+  syncBrokerForm(kind);
   if ($(kind+"AcctMsg")) $(kind+"AcctMsg").textContent = "새 계좌로 저장합니다 — 이름과 키를 넣고 [계좌 저장]을 누르세요.";
   const nx = $("key"+pfx+"Label"); if (nx) try { nx.focus(); } catch(e){}
 }
 if ($("btnNewPaperAcct")) $("btnNewPaperAcct").onclick = () => resetAcctForm("paper");
 if ($("btnNewRealAcct")) $("btnNewRealAcct").onclick = () => resetAcctForm("real");
+["paper","real"].forEach(kind => {
+  const pfx = kind === "paper" ? "Paper" : "Real";
+  const sel = $("key"+pfx+"Broker");
+  if (sel) sel.onchange = () => syncBrokerForm(kind);
+  syncBrokerForm(kind);
+});
 
 /* ---------- 17번: 모드 전환 — 다른 모드를 멈추지 않고 매끄럽게, 실행 중이면 안내 팝업 ---------- */
 (function bindModeSwitchGuide(){
@@ -35754,6 +35973,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if not (paper_ok or real_ok or reset_ok):
                         return self._deny_remote("계좌 키 변경")
                 return self._handle_keys(body or {})
+            if path == "/api/broker/kiwoom/test":
+                return self._handle_kiwoom_test(body or {})
             if path == "/api/strategy_backtest":
                 return self._json(build_strategy_backtest(self.cfg, body or {}))
             if path == "/api/strategy_examples":
@@ -36432,6 +36653,56 @@ class DashboardHandler(BaseHTTPRequestHandler):
             kind = "real"      # 실전 화면은 quote_source=paper 라도 실전 키로 조회
         return kind, qsrc
 
+    # ---- PR #221: 키움증권 연결 테스트 (저장된 키움 계좌로 토큰·현재가·잔고만 조회 · 주문 TR 호출 없음)
+    def _handle_kiwoom_test(self, body):
+        """admin 전용 — 실계좌(real)는 기존 real_keys 토글 규칙(real_keys_locked)을 그대로 따른다."""
+        role = getattr(self, "_role", None)
+        if role != "admin":
+            return self._json({"ok": False, "error": "키움증권 연결 테스트는 운영자(admin)만 사용할 수 있습니다."}, 403)
+        b = body if isinstance(body, dict) else {}
+        kind = str(b.get("kind") or "paper").strip().lower()
+        if kind not in ("paper", "real"):
+            return self._err("kind 는 paper 또는 real 이어야 합니다.", 400)
+        if kind == "real" and real_keys_locked(role):
+            return self._deny_live_locked("실계좌 키움증권 연결 테스트")
+        if _kb is None or not hasattr(_kb, "get_account"):
+            return self._err("계좌 보관함을 찾지 못해 연결 테스트를 할 수 없습니다.", 500)
+        acc_id = str(b.get("id") or b.get("account_id") or "").strip()
+        row = _kb.get_account(kind, acc_id or None)
+        if row is None:
+            return self._json({"ok": False, "error": "저장된 계좌를 찾을 수 없습니다. 먼저 계좌를 저장해 주세요."}, 404)
+        if (row.get("broker") or "kis") != "kiwoom":
+            return self._json({"ok": False, "error": "선택한 계좌는 키움증권 계좌가 아닙니다. 증권사를 키움증권으로 저장한 계좌에서 테스트해 주세요."}, 400)
+        appkey = str(row.get("app_key") or "").strip()
+        secretkey = str(row.get("app_secret") or "").strip()
+        account = str(row.get("account") or "").strip()
+        label = str(row.get("label") or row.get("id") or "")
+        base = {"ok": False, "broker": "kiwoom", "kind": kind, "mode": kind,
+                "account_id": str(row.get("id") or ""), "account_label": label,
+                "account_masked": _mask_tail(account),
+                "token_ok": False, "quote_ok": False, "quote_price": 0,
+                "balance_ok": False, "cash": 0, "error_code": "", "error_msg": ""}
+        if not appkey or not secretkey:
+            base["error_code"] = "missing_keys"
+            base["error_msg"] = "App Key · App Secret 이 저장되어 있지 않습니다. 먼저 키를 저장해 주세요."
+            base["error"] = base["error_msg"]
+            base["message"] = "키움증권 연결 실패 — " + base["error_msg"]
+            return self._json(base)
+        res = run_kiwoom_connection_test(appkey, secretkey, account, kind=kind)
+        out = dict(base)
+        out.update(res)
+        out["kind"] = kind
+        out["account_id"] = str(row.get("id") or "")
+        out["account_label"] = label
+        out["account_masked"] = base["account_masked"]
+        try:
+            self._log_activity("broker_test", button="키움증권 연결 테스트",
+                               screen="설정 · 증권사 API 관리",
+                               detail=f"{kind} {row.get('id')} ok={bool(out.get('ok'))} err={out.get('error_code') or '-'}")
+        except Exception:
+            pass
+        return self._json(out)
+
     # ---- API 키 저장 (값은 응답에 절대 포함하지 않는다)
     def _handle_keys(self, body):
         """v2.0.4: 멀티 계좌(복수 실전/모의 키) 저장·선택·삭제 + 저장 즉시 접근토큰 캐시 파기."""
@@ -36538,7 +36809,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     reload_dashboard_ws_feed(self.cfg, force=True)
             except Exception:
                 pass
-            return self._json({"ok": True, "saved": {"id": clean["id"], "label": clean["label"], "kind": kind},
+            return self._json({"ok": True, "saved": {"id": clean["id"], "label": clean["label"], "kind": kind,
+                                                       "broker": clean.get("broker") or "kis"},
                                "active": active_id, "keys": key_status(),
                                "ws": build_ws_status(self.cfg),
                                "message": f"계좌 '{clean['label']}'을(를) 저장했습니다. 이전 접근토큰은 즉시 폐기했습니다."})
