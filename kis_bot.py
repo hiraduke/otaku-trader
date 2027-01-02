@@ -495,6 +495,29 @@ def credentials(kind="paper", base_dir=None, account_id=None):
     return key, secret, account
 
 
+def account_broker(kind="paper", base_dir=None, account_id=None):
+    """활성(또는 지정) 계좌의 증권사 구분 — 'kis'(기본) 또는 'kiwoom'.
+
+    #9777: credentials() 와 같은 계좌 선택 규칙(지정 account_id → 활성 계좌 → 첫 계좌,
+    없으면 legacy 최상위 항목)으로 broker 필드를 읽는다. broker 필드가 없는 기존 저장분은
+    전부 'kis'(한국투자증권)로 취급한다.
+    """
+    k = "real" if str(kind or "").lower() == "real" else "paper"
+    data = load_keys(base_dir) or {}
+    lst = _accounts_lists(data, k)
+    chosen = None
+    if lst:
+        want = str(account_id or "").strip()
+        if not want:
+            act = (data.get("active") or {}).get(k) if isinstance(data.get("active"), dict) else ""
+            want = str(act or "")
+        chosen = next((a for a in lst if a["id"] == want), None) or lst[0]
+    if chosen is not None:
+        return normalize_broker(chosen.get("broker"))
+    f = data.get(k) if isinstance(data.get(k), dict) else {}
+    return normalize_broker(f.get("broker"))
+
+
 def account_hts_id(kind="paper", base_dir=None, account_id=None):
     """#2949 2단계 계좌의 HTS ID(체결통보 H0STCNI0/H0STCNI9 구독용 · 선택) — 활성/지정 계좌 → legacy 순."""
     k = "real" if str(kind or "").lower() == "real" else "paper"
@@ -2960,6 +2983,15 @@ class Bot:
         if getattr(self.args, "mock_base", None):
             self.ws_state["error"] = "모의 테스트 서버 모드 — 실시간 시세 대신 30초 조회로 감시합니다"
             return
+        # #9777: 활성 계좌가 키움증권이면 한투 웹소켓 승인키(/oauth2/Approval)를 요청하지 않는다.
+        try:
+            if account_broker("real" if self.mode == "REAL" else "paper",
+                              account_id=getattr(self.args, "auth", None)) == "kiwoom":
+                self.ws_state["connected"] = False
+                self.ws_state["error"] = "키움증권 계좌 — 실시간 웹소켓(한투) 미지원 · 30초 조회로 감시합니다"
+                return
+        except Exception:
+            pass
         if self._shared_thread is None:
             self._start_shared_tick_watch()
         # #2460: 이미 대시보드(또는 다른 허브)가 공유 틱을 보내고 있으면 내가 WS를 열지 않는다 (1세션 유지)
@@ -4226,20 +4258,46 @@ class Bot:
         if self.api:
             return self.api
         real = (self.mode == "REAL")
-        env_k, env_s, env_a = KEY_ENV["real" if real else "paper"]
-        key, secret, account = credentials("real" if real else "paper",
-                                           account_id=getattr(self.args, "auth", None))
+        kind = "real" if real else "paper"
+        auth_id = getattr(self.args, "auth", None)
+        env_k, env_s, env_a = KEY_ENV[kind]
+        # #9777: 활성 계좌의 증권사 구분을 먼저 판별 — 키움 계좌로 KisApi(한투)를 만들지 않는다.
+        broker = account_broker(kind, account_id=auth_id)
+        key, secret, account = credentials(kind, account_id=auth_id)
         missing = [n for n, v in ((env_k, key), (env_s, secret)) if not v]
         if need_account and not account:
             missing.append(env_a)
         if missing:
-            tag = "실전투자" if real else "한투 모의투자"
+            tag = (("키움증권 실전투자" if real else "키움증권 모의투자") if broker == "kiwoom"
+                   else ("실전투자" if real else "한투 모의투자"))
             hint = (f"{tag} App Key/Secret 이 없습니다 — 설정 탭의 '계좌 API 키 설정'에서 저장하거나 환경변수로 넣어 주세요.\n"
                     f"  · 환경변수:  {env_k} / {env_s} / {env_a}\n"
                     "  · 로컬 파일: .kis_keys.json (대시보드 ⚙️ 설정 탭에서 저장)\n"
                     "  · 자세한 방법은 README_PC.md 3장을 보세요.")
             raise SystemExit(f"[키 없음] {', '.join(missing)}\n{hint}")
         base = REAL_BASE if real else PAPER_BASE
+        if broker == "kiwoom":
+            # #9777: 키움 계좌는 KiwoomBrokerAdapter 로만 라우팅한다 — 한투 /oauth2/tokenP 로
+            #   fallback 하거나 키움 앱키를 한투에 전송하지 않는다(원천 차단).
+            if getattr(self.args, "mock_base", None):
+                raise SystemExit("[키움 계좌] 로컬 한투 모의서버(--mock-base)는 키움증권 계좌를 지원하지 않습니다.")
+            try:
+                from kiwoom_broker import KiwoomBrokerAdapter, KiwoomKisFacade
+                adapter = KiwoomBrokerAdapter(appkey=key, secretkey=secret, account=account,
+                                              mode=("real" if real else "paper"),
+                                              rate_limit=float(self.cfg.get("rate_limit_seconds") or 0.25),
+                                              log=self.log)
+                self.api = KiwoomKisFacade(adapter)
+            except Exception as e:
+                raise SystemExit(f"[키움 어댑터 준비 실패] {e}")
+            label = ""
+            try:
+                label = account_label(kind, account_id=auth_id)
+            except Exception:
+                label = ""
+            acct_txt = label or f"********-{self.api.prdt or '--'}"
+            self.log(f"계좌: {acct_txt} · 증권사: 키움증권 · 모드: {self.mode} · 서버: {self.api.base}")
+            return self.api
         if self.args.mock_base:
             base = assert_real_base(self.args.mock_base) if real else assert_paper_base(self.args.mock_base)
             self.log(f"※ 로컬 모의서버 사용: {base} (실제 한투 서버 아님)")
@@ -4249,7 +4307,7 @@ class Bot:
         # #2173: 설정에 등록한 계좌 이름(label)으로 표시 — 없으면 기존 마스킹 번호로 폴백
         label = ""
         try:
-            label = account_label("real" if real else "paper", account_id=getattr(self.args, "auth", None))
+            label = account_label(kind, account_id=auth_id)
         except Exception:
             label = ""
         acct_txt = label or f"********-{self.api.prdt or '--'}"
@@ -4347,7 +4405,7 @@ class Bot:
         if data is None:
             try:
                 data = self.api.investor(code, max(f_days, i_days, 5) + 2)
-            except KisError as e:
+            except (KisError, NotImplementedError) as e:
                 data = {"error": str(e)}
             self.store.set_meta(key, json.dumps(data, ensure_ascii=False))
         if isinstance(data, dict) and data.get("error"):
@@ -4393,7 +4451,7 @@ class Bot:
                 px = self.api.index_price(mk)
                 info = {"market": mk, "last": closes[-1] if closes else None, "ma20": ma20,
                         "change_pct": px.get("change_pct"), "updated_at": datetime.now().isoformat(timespec="seconds")}
-            except (KisError, ValueError) as e:
+            except (KisError, ValueError, NotImplementedError) as e:
                 info = {"market": mk, "error": str(e)}
             self.store.set_meta(key, json.dumps(info, ensure_ascii=False))
         if info.get("error"):

@@ -392,6 +392,20 @@ def _make_kiwoom_adapter(appkey, secretkey, account, mode, timeout=KIWOOM_TEST_T
                                              account=account, mode=mode, timeout=timeout)
 
 
+KIWOOM_API_TIMEOUT_SEC = 20.0
+
+
+def _make_kiwoom_facade(appkey, secretkey, account, mode, timeout=KIWOOM_API_TIMEOUT_SEC):
+    """#9777: 활성 계좌가 키움증권일 때 `api()`/`quote_api()`/주문 경로가 쓰는 KIS 호환 파사드.
+
+    내부 어댑터는 `_make_kiwoom_adapter` 로 만든다(연결 테스트와 같은 생성 지점 — 시험에서 바꿔 끼움).
+    KIS `KisApi` 는 절대 만들지 않는다.
+    """
+    import kiwoom_broker
+    adapter = _make_kiwoom_adapter(appkey, secretkey, account, mode, timeout=timeout)
+    return kiwoom_broker.KiwoomKisFacade(adapter)
+
+
 def run_kiwoom_connection_test(appkey, secretkey, account, kind="paper",
                                timeout=None, factory=None):
     """키움증권 연결 테스트 — ① 토큰 발급 ② 삼성전자 현재가 ③ 잔고 조회만 한다(주문 TR 호출 없음).
@@ -770,6 +784,16 @@ def generate_orderbook(code, base_price, name="", prev_close=None, change_pct=No
 
 class MarketUnavailable(RuntimeError):
     """키가 없거나 API 호출이 실패한 경우 (화면에는 안내 문구로 표시)."""
+
+
+def active_account_broker(kind="paper"):
+    """#9777: 활성 계좌의 증권사 구분 — 'kis'(기본) 또는 'kiwoom'. kis_bot.account_broker 위임."""
+    try:
+        if _kb is not None and hasattr(_kb, "account_broker"):
+            return _kb.account_broker("real" if str(kind or "").lower() == "real" else "paper")
+    except Exception:
+        pass
+    return "kis"
 
 
 # ---------------------------------------------------------------- 공용 유틸
@@ -3027,6 +3051,7 @@ class MarketData:
         self._qk_val = ""
         self._qkey_ts = 0.0
         self._qkey_val = False
+        self._broker_cache = {}          # #9777 (kind → (ts, broker)) 짧은 TTL 캐시
         self._price = {}
         self._price_lock = threading.Lock()
         # #2958·#2959: WS 체결 틱으로 조립하는 메모리 1분봉 — (code, kind) → {cur, done[]}
@@ -3057,6 +3082,7 @@ class MarketData:
             self._qk_val = ""
             self._qkey_ts = 0.0
             self._qkey_val = False
+        self._broker_cache = {}
         with self._price_lock:
             self._price = {}
         with self._live_bars_lock:
@@ -3144,8 +3170,24 @@ class MarketData:
             v = 0.20
         return max(0.20, min(2.0, v))
 
+    def _active_broker(self, kind):
+        """#9777: 활성 계좌 broker — 2초 TTL 캐시(파일 조회 반복 방지 · reset_api 시 비움)."""
+        k = "real" if str(kind or "").lower() == "real" else "paper"
+        now = time.time()
+        hit = (self._broker_cache or {}).get(k)
+        if hit and (now - float(hit[0] or 0)) < 2.0:
+            return hit[1]
+        val = active_account_broker(k)
+        cache = dict(self._broker_cache or {})
+        cache[k] = (now, val)
+        self._broker_cache = cache
+        return val
+
     def _real_quote_api(self):
         """#2949 실전 조회 전용 KisApi — api("real", 주문·잔고용 0.75초)과 인스턴스를 분리한다."""
+        # #9777: 활성 실전 계좌가 키움증권이면 한투 실전 조회 인스턴스를 만들지 않고 키움 파사드를 돌려준다.
+        if self._active_broker("real") == "kiwoom":
+            return self.api("real")
         with self._api_quote_lock:
             cur = self._api_quote_real
             if cur is not None:
@@ -3174,15 +3216,21 @@ class MarketData:
         return api
 
     def api(self, kind="paper"):
-        """kind='paper'(기본) 또는 'real'. 실전 API 는 KIS_REAL_* 키를 따로 쓴다."""
+        """kind='paper'(기본) 또는 'real'. 실전 API 는 KIS_REAL_* 키를 따로 쓴다.
+
+        #9777: 활성 계좌의 broker 가 'kiwoom' 이면 `KiwoomBrokerAdapter`(KIS 호환 파사드)를 돌려주고
+        한투 KisApi(/oauth2/tokenP)는 절대 만들지 않는다. 'kis'(또는 broker 필드 없음)는 기존과 100% 동일하다.
+        """
         real = str(kind or "").lower() == "real"
+        acc_kind = "real" if real else "paper"
         lock = self._api_real_lock if real else self._api_lock
         with lock:
             cur = self._api_real if real else self._api
-            if cur is not None:
+            broker = self._active_broker(acc_kind)
+            if cur is not None and getattr(cur, "_broker_id", "kis") == broker:
                 return cur
             if _kb is not None and hasattr(_kb, "credentials"):
-                key, secret, account = _kb.credentials("real" if real else "paper")
+                key, secret, account = _kb.credentials(acc_kind)
             elif real:
                 key = os.environ.get("KIS_REAL_APP_KEY", "").strip()
                 secret = os.environ.get("KIS_REAL_APP_SECRET", "").strip()
@@ -3192,6 +3240,10 @@ class MarketData:
                 secret = os.environ.get("KIS_PAPER_APP_SECRET", "").strip()
                 account = os.environ.get("KIS_PAPER_ACCOUNT", "").strip()
             if not key or not secret:
+                if broker == "kiwoom":
+                    raise MarketUnavailable(
+                        "키움증권 " + ("실전투자" if real else "모의투자") + " 키가 없습니다.  설정 탭의 "
+                        "증권사 API 관리에서 키움증권 키를 저장해 주세요.")
                 if real:
                     raise MarketUnavailable(
                         "실전투자 키가 없습니다.  설정 탭의 증권사 API 관리에서 "
@@ -3201,6 +3253,23 @@ class MarketData:
                     "한 번 저장하면 차트·잔고가 실제 모의투자 데이터로 채워집니다.")
             if _kb is None:
                 raise MarketUnavailable("매매 실행 엔진을 찾지 못해 시세를 부를 수 없습니다.")
+            if broker == "kiwoom":
+                # #9777: 키움 계좌 — KiwoomBrokerAdapter 로만 처리하고 한투로 대체 호출하지 않는다.
+                if self.mock_base:
+                    raise MarketUnavailable("로컬 한투 모의서버 모드에서는 키움증권 계좌를 사용할 수 없습니다.")
+                try:
+                    api = _make_kiwoom_facade(key, secret, account, acc_kind)
+                except Exception as e:
+                    raise MarketUnavailable(f"키움증권 API 준비 실패: {e}")
+                try:
+                    api._broker_id = "kiwoom"
+                except Exception:
+                    pass
+                if real:
+                    self._api_real = api
+                else:
+                    self._api = api
+                return api
             base = self.mock_base or (REAL_BASE if real else PAPER_BASE)
             try:
                 # #2166-1: 로컬 모의서버(mock_base)는 한투 유량 제한 대상이 아니므로 대기 없이 호출한다.
@@ -3766,14 +3835,16 @@ class MarketData:
                 asks = [x for x in (ob.get("asks") or []) if _int(x.get("price"), 0) > 0]
                 bids = [x for x in (ob.get("bids") or []) if _int(x.get("price"), 0) > 0]
                 if asks and bids:
+                    _brk = "kiwoom" if getattr(api, "_broker_id", "kis") == "kiwoom" else "kis"
+                    _bname = "키움" if _brk == "kiwoom" else "한투"
                     return {
                         "ok": True, "code": code,
                         "name": self._symbol_name(code, mode) or ob.get("name") or "",
                         "price": ob.get("price") or asks[0]["price"],
                         "prev_close": ob.get("prev_close"), "change_pct": ob.get("change_pct"),
                         "time": str(ob.get("time") or "").strip() or datetime.now().strftime("%H:%M:%S"),
-                        "source": "kis",
-                        "source_label": ("한투 실전투자 호가" if kind == "real" else "한투 모의투자 호가"),
+                        "source": _brk,
+                        "source_label": (f"{_bname} 실전투자 호가" if kind == "real" else f"{_bname} 모의투자 호가"),
                         "note": "",
                         "asks": asks[:ORDERBOOK_LEVELS], "bids": bids[:ORDERBOOK_LEVELS],
                         "total_ask": ob.get("total_ask") or sum(_int(x.get("qty"), 0) for x in asks),
@@ -5256,7 +5327,8 @@ class ManualTrader:
                     ob = market.orderbook(code, "dry")
                 if isinstance(ob, dict) and _book_best_price(ob, side) is not None:
                     src = "참고 생성 호가" if ob.get("source") == "generated" else (
-                        "한투 호가" if ob.get("source") == "kis" else "호가")
+                        "한투 호가" if ob.get("source") == "kis" else (
+                            "키움 호가" if ob.get("source") == "kiwoom" else "호가"))
                     _ob_cache_put(self.cfg, code, ob, src)
                     return ob, src
             except Exception:
@@ -8146,9 +8218,12 @@ def modify_kis_order(api, code, odno, qty, price, ord_orgno=""):
 
     kis_bot.KisApi.cancel_order(취소 · 02)와 같은 TR_ID·같은 엔드포인트(order-rvsecncl)를 쓰며
     이 저장소에는 아직 정정 헬퍼가 없어 web_dashboard 안에 최소 구현으로 둔다 (kis_bot.py 무변경).
+    #9777: 활성 계좌가 키움증권이면 KiwoomBrokerAdapter.modify_order(kt10002)로 라우팅한다.
     """
     if not odno:
         raise ValueError("주문번호(odno)가 필요합니다.")
+    if getattr(api, "broker_id", "") == "kiwoom" and callable(getattr(api, "modify_order", None)):
+        return api.modify_order(code, odno, qty, price, ord_orgno)
     tr_id = "TTTC0013U" if str(getattr(api, "mode", "")).lower() == "real" else "VTTC0013U"
     body = {
         "CANO": getattr(api, "cano", ""), "ACNT_PRDT_CD": getattr(api, "prdt", ""),
@@ -8655,6 +8730,17 @@ def start_dashboard_ws_feed(cfg, force=False):
         feed.note_error("모의 테스트 서버 모드 — 웹소켓 미연결 (REST 폴링 폴백)")
         return None
     kind, key, secret, _account = _ws_credentials(cfg)
+    # #9777: 활성 계좌가 키움증권이면 한투 웹소켓 승인키(/oauth2/Approval)를 요청하지 않는다.
+    if active_account_broker(kind) == "kiwoom":
+        with _WS_FEED_LOCK:
+            cfg["_ws_feed_sig"] = ""
+        try:
+            if feed.client is not None:
+                feed.stop()
+        except Exception:
+            pass
+        feed.note_error("키움증권 계좌 — 실시간 웹소켓(한투) 미지원 · REST 조회로 동작합니다")
+        return None
     if not key or not secret:
         with _WS_FEED_LOCK:
             cfg["_ws_feed_sig"] = ""
@@ -8708,6 +8794,17 @@ def reload_dashboard_ws_feed(cfg, force=True):
     if cfg.get("market") is not None and cfg["market"].mock_base:
         return None
     kind, key, secret, _account = _ws_credentials(cfg)
+    # #9777: 활성 계좌가 키움증권이면 한투 웹소켓 승인키를 재발급하지 않는다.
+    if active_account_broker(kind) == "kiwoom":
+        with _WS_FEED_LOCK:
+            cfg["_ws_feed_sig"] = ""
+        try:
+            if feed.client is not None:
+                feed.stop()
+        except Exception:
+            pass
+        feed.note_error("키움증권 계좌 — 실시간 웹소켓(한투) 미지원 · REST 조회로 동작합니다")
+        return feed.status()
     if not key or not secret:
         with _WS_FEED_LOCK:
             cfg["_ws_feed_sig"] = ""

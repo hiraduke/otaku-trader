@@ -832,6 +832,100 @@ def t12_errors_retry_throttle():
     check("스로틀 실제 대기 — 0.06초 간격 2회 호출 시 0.05초 이상", elapsed >= 0.05, f"{elapsed:.3f}s")
 
 
+# ---------------------------------------------------------------- 13. KiwoomKisFacade (#9777)
+def t13_kis_facade():
+    print("\n[13] KiwoomKisFacade — KIS 호환 라우팅 파사드(한투 fallback 금지)")
+    tr = FakeKiwoomHttp()
+    tr.on("token", ok_resp(token_payload("TOKEN1")))
+    tr.on("ka10001", ok_resp({"stk_cd": "005930", "stk_nm": "삼성전자", "cur_prc": "70000", "pred_pre": "100",
+                              "base_pric": "69900", "open_pric": "69800", "high_pric": "70200",
+                              "low_pric": "69700", "trde_qty": "1000", "flu_rt": "0.14"}))
+    tr.on("ka10003", ok_resp({"cntr_infr": []}))
+    tr.on("ka10081", ok_resp({"stk_dt_pole_chart_qry": [
+        {"dt": "20261230", "cur_prc": "70000", "open_pric": "69500", "high_pric": "70200",
+         "low_pric": "69400", "trde_qty": "1000", "trde_prica": "70"}]}))
+    tr.on("ka10080", ok_resp({"stk_min_pole_chart_qry": [
+        {"cntr_tm": "20261230103000", "cur_prc": "70000", "open_pric": "69900", "high_pric": "70050",
+         "low_pric": "69890", "trde_qty": "10"}]}))
+    tr.on("ka10004", ok_resp({"sel_fpr_bid": "70010", "sel_fpr_req": "5",
+                              "buy_fpr_bid": "70000", "buy_fpr_req": "7",
+                              "tot_sel_req": "5", "tot_buy_req": "7"}))
+    tr.on("kt00001", ok_resp({"entr": "1000000", "ord_alow_amt": "900000"}))
+    tr.on("kt00018", ok_resp({"tot_evlt_amt": "500000", "tot_evlt_pl": "1000",
+                              "prsm_dpst_aset_amt": "1500000", "acnt_evlt_remn_indv_tot": [
+                                  {"stk_cd": "A005930", "stk_nm": "삼성전자", "rmnd_qty": "10",
+                                   "pur_pric": "69000", "cur_prc": "70000"}]}))
+    tr.on("kt10000", ok_resp({"ord_no": "0001"}))
+    tr.on("kt10003", ok_resp({"ord_no": "0001"}))
+    tr.on("kt10002", ok_resp({"ord_no": "0002"}))
+    tr.on("ka10075", ok_resp({"oso": []}))
+    ad, c = make_adapter(tr, mode="paper", account="8046-01")
+    fc = kb.KiwoomKisFacade(ad)
+    check("파사드 기본 속성 — broker_id=kiwoom · mode=paper · 한투 KisApi 로 부르지 않음",
+          fc.broker_id == "kiwoom" and fc.mode == "paper" and fc.adapter is ad
+          and fc.cano == "8046-01" and fc.base == c.base
+          and ba.KiwoomKisFacade is kb.KiwoomKisFacade)
+    q = fc.price("005930")
+    bars = fc.daily("005930", days=30)
+    mins = fc.minute("005930")
+    ob = fc.orderbook("005930")
+    bal = fc.balance()
+    check("KIS 메서드 이름 라우팅 — price/daily/minute/orderbook/balance → 키움 TR",
+          q.get("price") == 70000 and q.get("name") == "삼성전자"
+          and len(bars) == 1 and bars[0]["date"] == "20261230"
+          and len(mins) == 1 and mins[0]["date"] == "202612301030"
+          and ob.get("asks") and ob.get("bids")
+          and bal.get("cash") == 1000000 and len(bal.get("holdings") or []) == 1,
+          f"q={q.get('price')} bars={len(bars)} min_date={mins[0].get('date') if mins else ''} cash={bal.get('cash')}")
+    r1 = fc.order_cash("buy", "005930", 1, 70000, "00")
+    r2 = fc.cancel_order("005930", "0001", 1)
+    r3 = fc.modify_order("005930", "0001", 1, 70100)
+    r4 = fc.list_open_orders("20261230", "20261230")
+    check("KIS 주문 메서드 라우팅 — order_cash(kt10000) · cancel_order(kt10003) · modify_order(kt10002) · list_open_orders(ka10075)",
+          r1.get("ok") is True and r1.get("odno") == "0001" and r1.get("tr_id") == "kt10000"
+          and r2.get("ok") is True and r2.get("tr_id") == "kt10003"
+          and r3.get("ok") is True and r3.get("odno") == "0002" and r3.get("tr_id") == "kt10002"
+          and r4 == [] and tr.count("kt10000") == 1 and tr.count("kt10003") == 1 and tr.count("kt10002") == 1,
+          f"r1={r1.get('ok')}/{r1.get('tr_id')} r3={r3.get('odno')}/{r3.get('tr_id')}")
+
+    # 미지원 경로 — 한투 fallback 없이 명확한 한국어 오류(BrokerNotSupportedError)
+    bad = {}
+    for name, call in (
+        ("investor", lambda: fc.investor("005930")),
+        ("vi_status", lambda: fc.vi_status("20261230")),
+        ("index_daily", lambda: fc.index_daily("KOSPI")),
+        ("index_price", lambda: fc.index_price("KOSPI")),
+        ("psbl_order", lambda: fc.psbl_order("005930")),
+        ("daily_fills", lambda: fc.daily_fills("20261230", "20261230")),
+        ("_headers", lambda: fc._headers("TTTC0012U")),
+        ("_http", lambda: fc._http("POST", "/oauth2/tokenP")),
+    ):
+        try:
+            call()
+            bad[name] = "no-error"
+        except ba.BrokerNotSupportedError as e:
+            bad[name] = "" if "키움증권" in str(e) and "한투 API로 대체 호출하지 않습니다" in str(e) else str(e)
+        except Exception as e:                                      # noqa: BLE001
+            bad[name] = type(e).__name__
+    check("미지원 경로 8종 — BrokerNotSupportedError · 한국어 안내 · 한투 호출 없음",
+          all(v == "" for v in bad.values()), str(bad))
+    try:
+        fc.order_cash("buy", "005930", 1, 70000, "00", fund_type="margin")
+        margin_err = ""
+    except ba.BrokerNotSupportedError as e:
+        margin_err = "미수" if "미수" in str(e) else str(e)
+    except Exception as e:                                          # noqa: BLE001
+        margin_err = type(e).__name__
+    check("미수 주문 — 키움 미지원 안내(BrokerNotSupportedError) · HTTP 전송 없음",
+          margin_err == "미수" and tr.count("kt10000") == 1, margin_err)
+    paths = [x.get("path") or "" for x in tr.calls]
+    check("전체 호출 경로 — 키움 도메인 경로만(/oauth2/token·/api/dostk) · 한투 /oauth2/tokenP 호출 0건",
+          all(p.startswith("/api/dostk/") or p == "/oauth2/token" for p in paths)
+          and not any("tokenP" in p or "uapi" in p for p in paths)
+          and fc.call_count == c.call_count,
+          f"paths={len(paths)} call_count={fc.call_count}")
+
+
 def main():
     t1_capabilities()
     t2_domain_guard()
@@ -845,6 +939,7 @@ def main():
     t10_open_orders()
     t11_contract_factory()
     t12_errors_retry_throttle()
+    t13_kis_facade()
 
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)

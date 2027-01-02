@@ -480,7 +480,7 @@ def create_broker_adapter(broker_id: str = "kis", *args, **kwargs) -> BrokerAdap
 
 def __getattr__(name):
     """키움 어댑터 심볼 지연 export — 순환 import 없이 이름 접근을 지원한다."""
-    if name in ("KIWOOM_CAPABILITIES", "KiwoomBrokerAdapter", "KiwoomRestClient"):
+    if name in ("KIWOOM_CAPABILITIES", "KiwoomBrokerAdapter", "KiwoomRestClient", "KiwoomKisFacade"):
         import kiwoom_broker
         return getattr(kiwoom_broker, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -503,6 +503,7 @@ __all__ = [
     "BrokerAdapter",
     "KisBrokerAdapter",
     "KiwoomBrokerAdapter",
+    "KiwoomKisFacade",
     "KiwoomRestClient",
     "create_broker_adapter",
     "QuoteDict",
