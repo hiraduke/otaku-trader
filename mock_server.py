@@ -327,6 +327,10 @@ class Handler(BaseHTTPRequestHandler):
             self._order(body)
             return
 
+        if path.endswith("/trading/order-credit"):
+            self._order_credit(body)
+            return
+
         if path.endswith("/trading/order-rvsecncl"):
             self._cancel(body)
             return
@@ -387,6 +391,45 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
                          "output": {"KRX_FWDG_ORD_ORGNO": "00950", "ODNO": odno,
                                     "ORD_T_NO": odno, "ISU_NO": code}})
+
+    def _order_credit(self, body):
+        """#9592 신용주문(order-credit) 모의서버 — 공식 규격 대조: 실전 전용 TR TTTC0052U(매수)/TTTC0051U(매도),
+        필수 CRDT_TYPE·LOAN_DT. 모의투자 TR(V...)은 실제 KIS 처럼 거절한다."""
+        tr_id = self.headers.get("tr_id", "")
+        if tr_id not in ("TTTC0052U", "TTTC0051U"):
+            STATE.calls.append({"m": "POST", "p": "order-credit", "tr_id": tr_id, "rejected": True})
+            self._err(400, "EGW00121", f"지원하지 않는 신용 TR_ID({tr_id})")
+            return
+        if not self._auth_ok():
+            self._err(401, "EGW00123", "인증 실패")
+            return
+        crdt_type = str(body.get("CRDT_TYPE") or "").strip()
+        loan_dt = str(body.get("LOAN_DT") or "").strip()
+        if not crdt_type or not re.fullmatch(r"\d{2}", crdt_type):
+            self._err(400, "EGW00121", "CRDT_TYPE(신용유형)이 필요합니다")
+            return
+        if not re.fullmatch(r"\d{8}", loan_dt):
+            self._err(400, "EGW00121", "LOAN_DT(대출일자 YYYYMMDD)가 필요합니다")
+            return
+        side = "buy" if tr_id == "TTTC0052U" else "sell"
+        code = str(body.get("PDNO") or "")
+        qty = _num(body.get("ORD_QTY"))
+        price = _num(body.get("ORD_UNPR"))
+        dvsn = str(body.get("ORD_DVSN") or "00")
+        if not re.fullmatch(r"\d{6}", code):
+            self._err(400, "EGW00201", "종목코드 오류")
+            return
+        with STATE_LOCK:
+            odno = f"{len(STATE.orders) + 1:010d}"
+            STATE.orders.append({"ts": "2026-12-16T10:00:00", "tr_id": tr_id, "side": side,
+                                 "code": code, "qty": qty, "price": price, "dvsn": dvsn,
+                                 "filled": 0, "fill_px": 0, "odno": odno, "fund_type": "credit",
+                                 "crdt_type": crdt_type, "loan_dt": loan_dt})
+            STATE.calls.append({"m": "POST", "p": "order-credit", "tr_id": tr_id, "code": code,
+                                "crdt_type": crdt_type, "loan_dt": loan_dt, "body": body})
+        self._send(200, {"rt_cd": "0", "msg_cd": "MCA00000", "msg1": "정상처리 되었습니다.",
+                         "output": {"KRX_FWDG_ORD_ORGNO": "00950", "ODNO": odno,
+                                    "ORD_T_NO": odno}})
 
     def _cancel(self, body):
         """모의서버 정정취소 — 미체결 주문을 찾아 취소 처리한다 (VTTC0013U / VTTC0803U / TTTC0013U)."""
