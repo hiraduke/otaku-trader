@@ -4898,13 +4898,13 @@ def t_orderline_guard_6141():
           and "const avail = orderableCash(curModeName());" in js
           and "if (need > avail + 1) return buyShortMsg(need, avail);" in js,
           "")
-    check("#6141·#6696 가드 배선 — 생성 경로(호가 클릭 onOrderbookClick·원클릭 oneClickPlaceOrder·드롭다운 onQuickSelect)와 주문 경로(oneClickSubmit·submitDraft·submitQuickDraftAsync) 모두 lineBlockMsg 로 차단 · 보유 0주 확정 시 매도(sell)·익절(tp)·손절(sl) 전부 차단(#3782 손절 계획선 가드 유지)",
+    check("#6141·#6696·#9741 가드 배선 — 생성 경로(호가 클릭 onOrderbookClick·원클릭 oneClickPlaceOrder·드롭다운 onQuickSelect)와 주문 경로(oneClickSubmit·submitDraft) 모두 lineBlockMsg 로 차단 · 드래그 자동 발주 경로 없음 · 보유 0주 확정 시 매도(sell)·익절(tp)·손절(sl) 전부 차단(#3782 손절 계획선 가드 유지)",
           js.count("lineBlockMsg(") >= 8
           and js.count("const gmsg = lineBlockMsg(sideNow, code, px, qty);") == 1
           and js.count("const gmsg = lineBlockMsg(s, code, px, qty);") == 1
           and js.count("const gmsg = lineBlockMsg(side, code, price, qty);") == 1
-          and js.count("const gm = lineBlockMsg(side, code, price, qty);") == 1
           and "const gm = lineBlockMsg(normSide(d.side), code, price, qty);" in js
+          and "submitQuickDraft" not in js
           and "const gmS = lineBlockMsg(kind, code, target, 0);" in js
           and 'if (kind === "sell" || kind === "tp" || kind === "sl"){\n      const gmS = lineBlockMsg(kind, code, target, 0);' in js
           and "const gmB = lineBlockMsg(\"buy\", code, target, Math.floor(Number(S.quick.val) || 0));" in js
@@ -4912,7 +4912,7 @@ def t_orderline_guard_6141():
           and 'const k = (kind === "buy" || kind === "sell")' not in js
           and "/* #3782: 손절 라인은 조건부 감시(스톱) API 연동 전까지 계획선 표시·드래그만 — 주문 전송을 절대 차단 */" in js
           and 'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js
-          and "if (blockSlOrder(d)) return;" in js and js.count("blockSlOrder(d)") == 3,
+          and "if (blockSlOrder(d)) return;" in js and js.count("blockSlOrder(d)") == 2,
           f"lineBlockMsg x{js.count('lineBlockMsg(')}")
     check("#6141 서버 — 가상 계좌에 주문 가능 예수금 available_cash(현금 − 미체결 매수 예약)·reserved_buy_cash 노출 (dry_account) · 주문 API 경계(#4121 경고 통과·#4261 가상 매도 0주 차단)는 그대로",
           "reserved_buy = _dry_reserved_cash(db_file)" in src
@@ -4998,12 +4998,12 @@ def t_tpsl_label_zero_guard_6696():
           and 'if (hs && hs.qty <= 0) return zeroHoldingMsg(kind);' in js
           and 'if (kind === "sell" || kind === "tp" || kind === "sl"){\n      const gmS = lineBlockMsg(kind, code, target, 0);' in js,
           "")
-    check("#6697 배선 — 드롭다운 onQuickSelect(익절·손절 포함) 조기 차단 + 전송 경로(submitDraft·submitQuickDraftAsync)는 kindSide(tp/sl→sell) 로 같은 가드 · #3782 손절 계획선 전송 차단 유지",
+    check("#6697 배선 — 드롭다운 onQuickSelect(익절·손절 포함) 조기 차단 + 전송 경로(submitDraft)는 kindSide(tp/sl→sell) 로 같은 가드 · #3782 손절 계획선 전송 차단 유지",
           js.count('return zeroHoldingMsg(kind);') == 1
           and 'toast(gmS, true); return;' in js
           and 'const gmQ = lineBlockMsg(kind, code, target, qty);' in js
           and 'const side = kindSide(kind);' in js
-          and 'const gm = lineBlockMsg(side, code, price, qty);' in js
+          and 'const gm = lineBlockMsg(normSide(d.side), code, price, qty);' in js
           and 'if (blockSlOrder(d)) return' in js,
           "")
 

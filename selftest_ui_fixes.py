@@ -1497,47 +1497,48 @@ def t5_chart_order_lines():
               and "function quickKindTitle(k)" in js and "조건부 예약주문 아님" in js
               and "function fillQuickOptions(force){" in js and "try { fillQuickOptions(false); } catch(e){}" in js,
               "")
-        check("#3750 반복 선택 멀티 라인 — 고른 뒤 셀렉트는 즉시 플레이스홀더 복귀(t.value = \"\") · 기존 라인 유지하고 고유 id 새 라인 추가 · 익절(초록)/손절(주황) 색 구분",
+        check("#3750·#9741 드롭다운 선택 — 고른 뒤 셀렉트는 즉시 플레이스홀더 복귀(t.value = \"\") · 같은 값 반복 선택은 동일 가격·같은 방향 중복 차단(toast) · 익절(초록)/손절(주황) 색 구분",
               't.value = "";' in js and "onQuickSelect(kind, Number(val));" in js
               and "d.kind = kind; d.source = \"quick\"; d.needOrder = true;" in js
               and "d.pct = pctFromRef(target, basePx);" in js
               and "const d = addDraft(code, kindSide(kind), target, qty);" in js
+              and "const dupQ = findDuplicateDraft(code, kindSide(kind), target);" in js
+              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" in js
               and "kindTxt(qk)" in js and "pctTxt(it.pct)" in js
               and "if (!(qty > 0)) return;" in js
               and ".col-item.kind-tp .col-line{border-top-color:rgba(99,224,174,.92)}" in css
               and ".col-item.kind-sl .col-line{border-top-color:rgba(255,143,107,.92)}" in css
               and ".col-item.open .col-qx{display:inline-flex}" in css and ".col-bar{" not in css,
               "")
-        check("#3743 왼쪽 버튼 누름·드래그 중 주문 0건 → 손을 떼는 순간(pointerup) 주문 · pointercancel/[×] 삭제는 0건 · 기존 /api/manual_order 재사용(새 백엔드 API 없음 · 익절·손절=지정가 매도)",
-              "function submitQuickDraft(id){" in js
-              and "else if (df && df.needOrder){" in js and "submitQuickDraft(d.id);" in js
-              and "if (ev && ev.type === \"pointercancel\"){" in js
-              and "if (df) df.price = d.startPrice;" in js
-              and "d.needOrder = false;" in js and "function quickQty(kind, price, warn){" in js
-              and "const qty = quickQty(kind, price, true);" not in js and "qty = quickQty(kind, price, true);" in js and "const price = snapPrice(d.price);" in js
-              and "const cq = sellClampQty(code, qty);" in js
-              and "const side = kindSide(kind);" in js
-              and "function kindSide(k){ return k === \"buy\" ? \"buy\" : \"sell\"; }" in js
-              and "/api/manual_order" not in js.split("function onDragMove(ev){")[1].split("function onDragEnd(ev){")[0]
-              and "submitQuickDraft" not in js.split("function onDragMove(ev){")[1].split("function onDragEnd(ev){")[0]
-              and "function doSubmit(payload, nm, keepLine, draftId){" in js,
+        _drag_end_draft = js.split("function onDragEnd(ev){")[1].split("if (d.kind === \"pending\"){")[0]
+        _group_drop = js.split("async function runGroupDrop(d){")[1].split("function onLayerClick(ev){")[0]
+        check("#9741 긴급 정적 — 초안선 드래그·이동·놓기(pointerup) 시 주문 절대 0건: 자동 발주 함수(submitQuickDraft) 제거 · onDragEnd 초안 분기는 가격·% 저장만 · runGroupDrop 초안은 주문/정정 API 미호출 · 실제 발주는 라벨 [전송](data-act=submit → submitDraft)만",
+              "function submitQuickDraft" not in js and "submitQuickDraft" not in _drag_end_draft and "submitQuickDraft" not in _group_drop
+              and "recalcDraftPct(df); saveDrafts(); paint(); position(); broadcastOrderLines(\"draft\");" in _drag_end_draft
+              and "doSubmit(" not in _drag_end_draft and "oneClickSubmit(" not in _drag_end_draft and 'api("/api/manual_order"' not in _drag_end_draft
+              and "if (df){ draftMoved += 1; continue; }" in _group_drop and "doSubmit(" not in _group_drop and "manual_order" not in _group_drop
+              and 'class="col-send" data-act="submit"' in js and "else if (act === \"submit\"){ submitDraft(id); }" in js
+              and "function submitDraft(id){" in js
+              and "if (t && t.closest && (t.closest(\".col-qx\") || t.closest(\".col-send\"))) return;" in js
+              and ".col-send{" in css and "#9741" in js,
               "")
-        check("#3782 손절(sl) 안전 가드 정적 — SL_GUARD_MSG · submitQuickDraft(submitQuickDraftAsync)/submitDraft 둘 다 blockSlOrder 로 전송 전 return · 라벨 (계획) · 손절 셀렉트/툴바 title '즉시 매도 차단(조건 감시 준비 중)'",
+        check("#3782 손절(sl) 안전 가드 정적 — SL_GUARD_MSG · submitDraft 가 blockSlOrder 로 전송 전 return · 손절 라벨 (계획) · 손절은 [전송] 버튼 없음 · 손절 셀렉트/툴바 title '즉시 매도 차단(조건 감시 준비 중)'",
               'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js
               and "function isSlPlan(d){" in js and "function blockSlOrder(d){" in js
               and "if (blockSlOrder(d)) return;" in js
-              and "if (blockSlOrder(d)) return {ok: false, blocked: true};" in js
+              and "const canSend = (!isP && !isSl);" in js
               and "toast(SL_GUARD_MSG, true);" in js
               and "계획선 표시 · 즉시 매도 차단(조건 감시 준비 중)" in js
               and '(qk === "sl" ? " (계획)" : "")' in js,
               "")
-        check("#3787·#5613 드래그·현재가 갱신 시 라벨 % 재계산(pctFromRef·recalcDraftPct·recalcAllPcts) · 호버 바 없음([주문] 버튼 없이 드래그 놓기로 주문) · 툴바 안내문 '드래그 시 주문 · 미체결 대기' (#5700 거짓 안내문 정정)",
+        check("#3787·#5613·#9741 드래그·현재가 갱신 시 라벨 % 재계산(pctFromRef·recalcDraftPct·recalcAllPcts) · 호버 바 없음 · 툴바 안내문 '드래그 = 가격 이동 · [전송] = 주문' (초안 드래그는 주문 아님)",
               "function liveRefPrice(){" in js and "function pctFromRef(price, ref){" in js
               and "function recalcDraftPct(d){" in js and "function recalcAllPcts(){" in js
               and "recalcDraftPct(df);" in js and "recalcDraftPct(d);" in js
               and "if (sigChanged && S.drafts.length){ recalcAllPcts(); paint(); }" in js
-              and 'class="col-bar"' not in js and 'data-act="submit"' not in js
-              and "드래그 시 주문 · 미체결 대기" in js
+              and 'class="col-bar"' not in js
+              and "드래그 = 가격 이동 · [전송] = 주문" in js
+              and "드래그 시 주문 · 미체결 대기" not in js
               and "가격 도달 시 자동 주문" not in js,
               "")
         check("#3870 스냅 후 % 라벨 재계산·390px 모바일 정적 — 드롭다운 생성 직후 pctFromRef(target, cur) 로 실제 등락률(선택값 d.pct = pct 잔존 0) · 390px 툴바 줄바꿈(@media 680px .colq-bar flex-wrap:wrap) · 모바일 #chartBox min-height · #chChecks 줄바꿈",
@@ -1570,10 +1571,10 @@ def t5_chart_order_lines():
         _fss = [float(x) for x in _re.findall(r"font-size:([0-9.]+)px", css)]
         check("#3424·#3426 가격선·컨트롤 바 글자 크기 최소 12px — 메인 화면 '모든 보이는 글자 12px 이상' 규칙 준수",
               bool(_fss) and min(_fss) >= 12, str(sorted(set(_fss))))
-        check("#2599·#5613 호버 바 제거 — 컨트롤 바([매수/매도]·가격/수량 입력·빠른 %·예상금액·[주문]·[정정]) 없음 · 유일한 버튼은 포인터 우측 원형 [×](.col-qx data-act=close)",
+        check("#2599·#5613·#9741 호버 바 제거 — 컨트롤 바([매수/매도]·가격/수량 입력·빠른 %·예상금액·[정정]) 없음 · 버튼은 원형 [×](.col-qx data-act=close) 와 초안 라벨의 명시적 [전송](.col-send data-act=submit) 뿐",
               'class="col-bar"' not in js and 'class="col-qx"' in js and 'data-act="close"' in js and ">×</button>" in js
               and 'data-act="side"' not in js and 'data-act="pct"' not in js
-              and 'data-act="submit"' not in js and 'data-act="modify"' not in js
+              and 'class="col-send" data-act="submit"' in js and 'data-act="modify"' not in js
               and 'data-f="est"' not in js and 'data-f="qty"' not in js,
               "")
         check("#2599 입력·드래그 중 바 유지 — focusin/focusout 편집 상태 · dragging 중 닫힘 금지 · 딜레이 닫힘",
@@ -1871,17 +1872,20 @@ def t5_chart_order_lines():
             const it = document.querySelector('#chartOrderLines .col-item.col-draft');
             const qx = it.querySelector('.col-qx'); const qr = qx.getBoundingClientRect();
             const host = document.getElementById('chartBox').getBoundingClientRect();
+            const sb = it.querySelector('.col-send');
             return {open: it.classList.contains('open'), nBar: document.querySelectorAll('#chartOrderLines .col-bar').length,
                     nBtns: it.querySelectorAll('button').length, qxDisp: getComputedStyle(qx).display,
                     qx: {w: qr.width, h: qr.height, x: qr.x + qr.width / 2, y: qr.y + qr.height / 2, txt: qx.innerText.trim()},
+                    send: sb ? {txt: sb.innerText.trim(), disp: getComputedStyle(sb).display, aria: sb.getAttribute('aria-label')} : null,
                     inBox: qr.x >= host.x - 1 && qr.right <= host.right + 1 && qr.y >= host.y - 1 && qr.bottom <= host.bottom + 1,
                     title: it.querySelector('.col-tag').title};
         })()""")
-        check("#5613·#5614·#5456 마우스 오버 → 호버 플로팅 바(.col-bar) 없음 · 포인터 우측 원형 [×](.col-qx) 버튼 하나만 표시(차트 상자 안 · 라벨 툴팁은 끌어서 주문 안내)",
-              h1["open"] and h1["nBar"] == 0 and h1["nBtns"] == 1 and h1["qxDisp"] != "none"
+        check("#5613·#5614·#5456·#9741 마우스 오버 → 호버 플로팅 바(.col-bar) 없음 · 포인터 우측 원형 [×](.col-qx) + 초안 라벨 옆 명시적 [전송] 버튼 · 라벨 툴팁은 드래그=가격만·주문은 [전송]",
+              h1["open"] and h1["nBar"] == 0 and h1["nBtns"] == 2 and h1["qxDisp"] != "none"
               and h1["qx"]["w"] > 0 and h1["qx"]["h"] > 0 and h1["qx"]["txt"] == "×"
-              and h1["inBox"] and "끌어 가격을 옮깁니다" in h1["title"] and "놓으면 주문" in h1["title"],
-              str(h1)[:260])
+              and h1["send"] and h1["send"]["txt"] == "전송" and h1["send"]["disp"] != "none"
+              and h1["inBox"] and "끌어 가격만 옮깁니다" in h1["title"] and "[전송] 버튼" in h1["title"],
+              str(h1)[:280])
 
         # --- 3) #5613 호버 바 제거 — [매수/매도] 토글·가격/수량 입력·빠른 %·[주문] 버튼 없음 · [×]만
         s1 = pg.evaluate("""(() => { const it = document.querySelector('#chartOrderLines .col-item.col-draft');
@@ -1889,15 +1893,24 @@ def t5_chart_order_lines():
                     sideBtns: document.querySelectorAll('#chartOrderLines [data-act="side"]').length,
                     pctBtns: document.querySelectorAll('#chartOrderLines [data-act="pct"]').length,
                     submitBtns: document.querySelectorAll('#chartOrderLines [data-act="submit"]').length,
+                    submitTxt: [...document.querySelectorAll('#chartOrderLines [data-act="submit"]')].map(b => b.innerText.trim()),
                     modifyBtns: document.querySelectorAll('#chartOrderLines [data-act="modify"]').length,
                     inputs: document.querySelectorAll('#chartOrderLines .col-item input').length,
                     closeBtns: document.querySelectorAll('#chartOrderLines [data-act="close"]').length}; })()""")
-        check("#5613·#5614 호버 바 제거 — 라인 안에 [매수/매도]·가격/수량 입력·빠른 %·[주문]·[정정] 없음 · 유일한 버튼은 [×](.col-qx data-act=close) 1개",
+        check("#5613·#5614·#9741 호버 바 제거 — 라인 안에 [매수/매도]·가격/수량 입력·빠른 %·[정정] 없음 · 버튼은 원형 [×](data-act=close) 1개와 초안 [전송](data-act=submit) 1개뿐",
               s1["side"] == "buy" and s1["tag"] == "[초안] 매수 10주 · 25,650"
-              and s1["sideBtns"] == 0 and s1["pctBtns"] == 0 and s1["submitBtns"] == 0 and s1["modifyBtns"] == 0
-              and s1["inputs"] == 0 and s1["closeBtns"] == 1, str(s1)[:260])
+              and s1["sideBtns"] == 0 and s1["pctBtns"] == 0 and s1["submitBtns"] == 1 and s1["submitTxt"] == ["전송"] and s1["modifyBtns"] == 0
+              and s1["inputs"] == 0 and s1["closeBtns"] == 1, str(s1)[:280])
 
         # --- 4) 위아래 드래그 → 가격 실시간 이동 + KRX 호가 단위 스냅 · 차트 팬/확대와 충돌 없음
+        #   #9741 긴급: 초안선 드래그·이동·놓기(pointerup/mouseup/touchend)에서는 주문 API가 절대 나가면 안 된다.
+        pg.evaluate("""(() => {
+            window.__dragOrders9741 = []; window.__dragOrigApi9741 = window.api;
+            window.api = async (u, o) => {
+              if (String(u).includes('/api/manual_order')) window.__dragOrders9741.push(JSON.parse((o && o.body) || '{}'));
+              return window.__dragOrigApi9741(u, o);
+            };
+        })()""")
         before = pg.evaluate("(() => ({view: JSON.stringify(CH.view), selBox: CH.selBox, yScale: CH.yScale}))()")
         tg = pg.evaluate("(() => { const r = document.querySelector('#chartOrderLines .col-item.col-draft .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()")
         pg.mouse.move(tg["x"], tg["y"])
@@ -1917,13 +1930,15 @@ def t5_chart_order_lines():
                     view: JSON.stringify(CH.view), selBox: CH.selBox, yScale: CH.yScale,
                     open: it.classList.contains('open'),
                     tag: it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim(),
-                    toast: $('toast').innerText, needOrder: d.needOrder}; })()""")
-        check("#2600·#5613 드래그 중 실시간 가격 이동(Y좌표→가격) · KRX 호가 단위 스냅(50원 단위) · 놓으면(pointerup) 그 자리에서 바로 가상 연습 주문 전송",
+                    toast: $('toast').innerText, needOrder: d.needOrder,
+                    orders: window.__dragOrders9741.length, n: ChartOrderLines.drafts().length}; })()""")
+        # #9741 같은 가격 중복 차단: 드래그로 가격이 바뀌지 않았다면 기존 선 그대로 — 아래는 이동한 가격으로 검증
+        check("#2600·#5613·#9741 초안선 드래그 중 실시간 가격 이동(Y좌표→가격) · KRX 호가 단위 스냅(50원 단위) · pointerup(놓기)해도 주문 API 0건 · 초안 가격만 변경",
               mid["d"]["price"] != 25650 and dg["moved"] and dg["aligned"] and dg["tick"] == 50
               and abs(dg["top"] - dg["yFor"]) <= 0.7 and dg["open"]
               and dg["tag"] == f"[초안] 매수 10주 · {dg['price']:,}"
-              and "가상 연습 매수" in dg["toast"] and "10주" in dg["toast"] and "평균 25,650원" in dg["toast"],
-              str(dg)[:260])
+              and dg["orders"] == 0 and dg["n"] == 1,
+              str(dg)[:280])
         check("#2600 드래그가 차트 좌우 팬/확대 드래그와 충돌하지 않음 — CH.view·selBox·yScale 모두 그대로",
               mid["view"] == before["view"] and dg["view"] == before["view"]
               and mid["selBox"] is None and dg["selBox"] is None and dg["yScale"] == before["yScale"],
@@ -1941,20 +1956,34 @@ def t5_chart_order_lines():
               not cl["open"] and cl["qx"] == "none" and cl["nBar"] == 0 and cl["n"] == 1, str(cl)[:160])
         drag_price = dg["price"]
 
-        # --- 6) #5613 드래그 놓기로 전송된 가상 연습 주문 — 확인 모달 없음 · 서버 응답 토스트(수량 10주 · 평균 25,650원) · 원장 체결
+        # --- 6) #9741·#9750 명시적 [전송] 버튼 클릭으로만 실제 발주(가상 연습) — 확인 모달 없음 · 서버 응답 토스트(수량 10주 · 평균 25,650원) · 원장 체결
+        snd = pg.evaluate("""(() => { const b = document.querySelector('#chartOrderLines .col-item.col-draft .col-send');
+            if (!b) return null; const r = b.getBoundingClientRect();
+            return {x: r.x + r.width / 2, y: r.y + r.height / 2, txt: b.innerText.trim(), disp: getComputedStyle(b).display,
+                    n: document.querySelectorAll('#chartOrderLines [data-act=\"submit\"]').length,
+                    ordersBefore: window.__dragOrders9741.length}; })()""")
+        check("#9741·#9750 초안 라벨 옆 명시적 [전송] 버튼이 보이고 클릭 전 주문 0건 — 드래그만으로는 주문되지 않는다",
+              snd and snd["txt"] == "전송" and snd["disp"] != "none" and snd["n"] == 1 and snd["ordersBefore"] == 0, str(snd))
+        if snd:
+            pg.mouse.click(snd["x"], snd["y"])
+            time.sleep(1.2)
         imm = pg.evaluate("""(() => ({on: $('mask').classList.contains('on'), title: $('mTitle').innerText, toast: $('toast').innerText,
-            cls: $('toast').className}))()""")
-        check("#3517·#5613 가상 연습 드래그 주문 → 확인 모달 없음 · 서버 응답 토스트(가상 연습 매수·수량·평균가·호가 근거) · [주문] 버튼 없이 놓기로 전송",
+            cls: $('toast').className, orders: window.__dragOrders9741.slice(), n: ChartOrderLines.drafts().length,
+            subLeft: document.querySelectorAll('#chartOrderLines [data-act=\"submit\"]').length}))()""")
+        check("#9741·#9750 [전송] 버튼 클릭 → 확인 모달 없음 · /api/manual_order 정확히 1건(끌어둔 가격·10주) · 서버 응답 토스트(가상 연습 매수·평균 25,650원·호가 근거) · 체결 후 초안 라인 제거",
               not imm["on"] and imm["title"] != "가상 연습 주문" and "가상 연습 매수" in imm["toast"]
               and "10주" in imm["toast"] and "평균 25,650원" in imm["toast"] and "호가 " in imm["toast"]
               and "bad" not in (imm["cls"] or "")
-              and pg.evaluate("document.querySelectorAll('#chartOrderLines [data-act=\"submit\"]').length") == 0, str(imm)[:220])
+              and len(imm["orders"]) == 1 and imm["orders"][0].get("side") == "buy"
+              and imm["orders"][0].get("mode") == "dry" and imm["orders"][0].get("qty") == 10
+              and imm["orders"][0].get("price") == drag_price and imm["n"] == 0 and imm["subLeft"] == 0,
+              str(imm)[:300])
         st_code, st_txt = _req(base, "/api/state?mode=dry")
         st_json = json.loads(st_txt) if st_code == 200 else {}
         fills_now = st_json.get("fills") or []
         hit_fill = next((f for f in fills_now if f.get("side") == "buy" and int(f.get("qty") or 0) == 10
                          and int(round(float(f.get("price") or 0))) == 25650), None)
-        check("#3800·#2600 가상 원장에 드래그 주문 10주 체결 기록 — 드래그 지정가(높음)여도 매도1호가 25,650 호가 순회로 체결(주문가 그대로가 아님) · 사유에 호가 근거",
+        check("#3800·#2600 가상 원장에 [전송] 주문 10주 체결 기록 — 주문가(높음)여도 매도1호가 25,650 호가 순회로 체결(주문가 그대로가 아님) · 사유에 호가 근거",
               st_code == 200 and hit_fill is not None
               and "수동" in str(hit_fill.get("reason") or "")
               and "1호가 25,650×10" in str(hit_fill.get("reason") or ""),
@@ -2692,19 +2721,19 @@ def t5_chart_order_lines():
               and tb["valLbl"] == "수량" and tb["availLbl"] == "매수 가능"
               and tb["valAria"] == "매수·매도 수량" and tb["availAria"] == "매수·매도 가능수량"
               and tb["side"] == "buy" and tb["availTxt"] == f"{tb['expAvail']:,}주" and tb["expAvail"] > 0
-              and tb["fs"] >= 12 and "드래그 시 주문 · 미체결 대기" in tb["hint"]
+              and tb["fs"] >= 12 and "드래그 = 가격 이동 · [전송] = 주문" in tb["hint"]
               and tb["curPrice"] == 25600,
               str(tb)[:420])
-        check("#3787 도구줄 안내문 1440px 말줄임 없음 — '드래그 시 주문 · 미체결 대기' 전체 표시(scrollWidth <= clientWidth · '…' 없음) · 상세 설명은 title 유지",
-              tb["hint"].strip() == "드래그 시 주문 · 미체결 대기"
+        check("#3787·#9741 도구줄 안내문 1440px 말줄임 없음 — '드래그 = 가격 이동 · [전송] = 주문' 전체 표시(scrollWidth <= clientWidth · '…' 없음) · 상세 설명은 title 유지",
+              tb["hint"].strip() == "드래그 = 가격 이동 · [전송] = 주문"
               and tb["hintCw"] > 0 and tb["hintSw"] <= tb["hintCw"] + 1,
               str({k: tb.get(k) for k in ("hint", "hintSw", "hintCw")})[:240])
         hindt = pg.evaluate("""(() => { const h = document.getElementById('chartQuickHint');
             return {title: h.title, txt: h.innerText.trim(), sw: h.scrollWidth, cw: h.clientWidth,
                     vw: window.innerWidth}; })()""")
-        check("#3787 안내문 상세 설명 title 유지 — 최초 안내문(ensureQuickBar)도 '드래그 시 주문 · 미체결 대기' · '…' 없음 · title 에 현재가·손절 계획선 차단 설명",
-              hindt["vw"] == 1440 and hindt["txt"] == "드래그 시 주문 · 미체결 대기" and "…" not in hindt["txt"]
-              and "가격 도달 자동 감시 없음" in hindt["title"] and "손절은 계획선 표시" in hindt["title"]
+        check("#3787·#9741 안내문 상세 설명 title 유지 — 최초 안내문(ensureQuickBar)도 '드래그 = 가격 이동 · [전송] = 주문' · '…' 없음 · title 에 현재가·초안 드래그는 가격만·[전송] 발주·손절 계획선 차단 설명",
+              hindt["vw"] == 1440 and hindt["txt"] == "드래그 = 가격 이동 · [전송] = 주문" and "…" not in hindt["txt"]
+              and "가격만 바뀌고 주문되지 않습니다" in hindt["title"] and "[전송] 버튼" in hindt["title"] and "손절은 계획선 표시" in hindt["title"]
               and hindt["sw"] <= hindt["cw"] + 1,
               str(hindt)[:240])
         qtitles = pg.evaluate("""(() => ({sl: document.getElementById('chartQuickSel_sl').title,
@@ -2794,7 +2823,7 @@ def t5_chart_order_lines():
               q4["topDown"] == [q4["ids"][2], q4["ids"][1], q4["ids"][3], q4["ids"][0]]
               and not q4["overlaps"] and q4["inLayer"],
               str({"top": q4["topDown"], "ids": q4["ids"], "ov": q4["overlaps"]})[:300])
-        # 같은 값 반복 선택 → 셀렉트가 플레이스홀더로 돌아가 매번 새 라인(기존 라인 유지)
+        # #9741 같은 가격·같은 방향 반복 선택 → 새 라인을 만들지 않고 기존 선을 유지(중복 생성 차단)
         pg.select_option("#chartQuickSel_tp", value="2.0")
         time.sleep(0.3)
         rep = pg.evaluate("""(() => ({n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(d => d.id),
@@ -2802,10 +2831,10 @@ def t5_chart_order_lines():
             tp: ChartOrderLines.drafts().filter(d => d.kind === 'tp').map(d => [d.price, d.qty, Math.round(d.pct * 10000) / 10000]),
             dom: document.querySelectorAll('#chartOrderLines .colq-draft').length,
             selVal: document.getElementById('chartQuickSel_tp').value, toast: $('toast').innerText}))()""")
-        check("#3750 같은 값 반복 선택 — 익절 +2.0%를 두 번 골라도 기존 라인 유지 + 고유 id 새 라인 추가(총 5개 · 익절 2개 · 같은 26,100) · 셀렉트는 고른 뒤 바로 플레이스홀더",
-              rep["n"] == 5 and rep["uniq"] == 5 and rep["dom"] == 5
-              and rep["tp"] == [[26100, 10, 1.9531], [26100, 10, 1.9531]] and rep["selVal"] == ""
-              and "익절 +2.0% 주문선 추가" in rep["toast"], str(rep)[:300])
+        check("#3750·#9741 같은 가격·같은 방향 반복 선택 — 익절 +2.0%를 다시 골라도 중복 초안선을 만들지 않고 기존 1개 유지(총 4개) · 안내 토스트 · 셀렉트는 고른 뒤 바로 플레이스홀더",
+              rep["n"] == 4 and rep["uniq"] == 4 and rep["dom"] == 4
+              and rep["tp"] == [[26100, 10, 1.9531]] and rep["selVal"] == ""
+              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" in rep["toast"], str(rep)[:320])
         # 왼쪽 버튼을 누르고 끄는 동안 0건 → 손을 떼는 순간(pointerup) 1건 (가상 연습)
         rel = pg.evaluate(r"""(() => {
             window.__qCalls = []; window.__qToasts = [];
@@ -2844,12 +2873,11 @@ def t5_chart_order_lines():
                     n: ChartOrderLines.drafts().length, modal: $('mask').classList.contains('on'),
                     toasts: window.__qToasts.slice(-4)};
         })()""")
-        check("#3743·#4100 왼쪽 버튼을 떼는 순간(pointerup) 정확히 1건 — 현재 위치 가격(KRX 호가 스냅)·앞쪽 입력창 수량(10주)으로 POST /api/manual_order · 가상 연습은 라인 유지·다시 무장(needOrder=true) · 확인창 0회",
-              len(up["calls"]) == 1 and up["calls"][0] == {"mode": "dry", "code": "005930", "side": "buy", "type": "limit", "qty": 10, "price": up["price"]}
-              and up["needOrder"] is True and up["n"] == 5 and not up["modal"]
-              and any("가상 연습 매수" in t for t in up["toasts"]),
-              str(up)[:420])
-        # #4100: 주문이 나간 뒤에도 라인이 남아 있으면(가상 유지) 다시 무장 — 어느 주문선이든 다시 끌어 놓으면 새 주문 1건
+        check("#9741 긴급 — 초안선 왼쪽 버튼을 떼는 순간(pointerup)에도 /api/manual_order 요청 0건 · 가격만 이동 · 라인 유지 · 확인창 0회",
+              len(up["calls"]) == 0 and up["price"] != rel["price"] and up["n"] == 4 and not up["modal"]
+              and not any("가상 연습 매수" in t for t in up["toasts"]),
+              str(up)[:360])
+        # #9741: 다시 끌어도 여전히 주문 0건 — 초안선은 끌기만으로 절대 발주되지 않는다
         rel2 = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
             const r = it.querySelector('.col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", rel["id"])
         pg.mouse.move(rel2["x"], rel2["y"])
@@ -2860,8 +2888,8 @@ def t5_chart_order_lines():
         pg.mouse.up()
         time.sleep(0.4)
         dup = pg.evaluate("(() => ({calls: window.__qCalls.length, n: ChartOrderLines.drafts().length, last: window.__qCalls[window.__qCalls.length - 1] || {}}))()")
-        check("#4100 통일 — 가상 체결로 라인이 남은 뒤에도 다시 끌어 놓으면 버튼 없이 새 주문 1건 자동 발송(요청 2건 · 라인 5개 유지)",
-              dup["calls"] == 2 and dup["n"] == 5 and dup["last"].get("side") == "buy" and dup["last"].get("mode") == "dry", str(dup))
+        check("#9741 초안선 두 번째 드래그→놓기 — 여전히 주문 0건(요청 0건) · 라인 4개 유지 · 가격만 다시 변경",
+              dup["calls"] == 0 and dup["n"] == 4 and not dup["last"], str(dup))
         # pointercancel — 제스처 취소 시 주문 0건 + 가격 원복
         pg.select_option("#chartQuickSel_sell", value="0.5")
         time.sleep(0.28)
@@ -2881,9 +2909,9 @@ def t5_chart_order_lines():
         canc = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '""" + cn["id"] + r"""');
             return {calls: window.__qCalls.length, price: d ? d.price : null, needOrder: d ? d.needOrder : null,
                     n: ChartOrderLines.drafts().length, modal: $('mask').classList.contains('on')}; })()""")
-        check("#3743 pointercancel — 드래그 중 제스처가 취소되면 주문 0건 유지 · 선 가격은 원래 목표가(25,750)로 원복 · 라인 유지(needOrder=true) · 확인창 0회",
-              canc["calls"] == 2 and canc["price"] == cn["price"] == 25750 and canc["needOrder"] is True
-              and canc["n"] == 6 and not canc["modal"], str(canc))
+        check("#3743·#9741 pointercancel — 드래그 중 제스처가 취소되면 주문 0건 유지 · 선 가격은 원래 목표가(25,750)로 원복 · 라인 유지(needOrder=true) · 확인창 0회",
+              canc["calls"] == 0 and canc["price"] == cn["price"] == 25750 and canc["needOrder"] is True
+              and canc["n"] == 5 and not canc["modal"], str(canc))
         # [×] 버튼은 호버 시 포인터 우측 원형(.col-qx)으로 노출 · 클릭하면 주문 없이 그 라인만 삭제
         pg.mouse.move(cn["x"], cn["y"])
         time.sleep(0.35)
@@ -2897,11 +2925,16 @@ def t5_chart_order_lines():
             time.sleep(0.35)
         delx = pg.evaluate(r"""(() => ({n: ChartOrderLines.drafts().length, calls: window.__qCalls.length,
             ids: ChartOrderLines.drafts().map(d => d.id), modal: $('mask').classList.contains('on')}))()""")
-        check("#3743·#3753·#5613 [×](.col-qx) 버튼은 호버 시 포인터 우측에 노출 · 호버 바 없음 · 클릭하면 주문 없이 그 라인만 삭제(요청 그대로 2건)",
+        check("#3743·#3753·#5613·#9741 [×](.col-qx) 버튼은 호버 시 포인터 우측에 노출 · 호버 바 없음 · 클릭하면 주문 없이 그 라인만 삭제(요청 0건)",
               hov_x["open"] and hov_x["nBar"] == 0 and hov_x["btn"] and hov_x["btn"]["txt"] == "×"
               and hov_x["btn"]["w"] > 0 and hov_x["btn"]["h"] > 0
-              and delx["n"] == 5 and cn["id"] not in delx["ids"] and delx["calls"] == 2 and not delx["modal"],
+              and delx["n"] == 4 and cn["id"] not in delx["ids"] and delx["calls"] == 0 and not delx["modal"],
               str({"hov": hov_x, "del": delx})[:360])
+        # #9741: 아래 비율 테스트가 매도 +1.0%(25,850) 라인을 새로 만드는데, 위 4종 세트의 매도 +1.0% 라인이 남아 있으면
+        # 같은 가격·같은 방향 중복 차단에 걸리므로 그 라인만 정리해 둔다.
+        pg.evaluate("""(() => { const d = ChartOrderLines.drafts().find(x => x.kind === 'sell');
+            if (d){ const b = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"] [data-act="close"]'); if (b) b.click(); } })()""")
+        time.sleep(0.25)
         # #4948·#4952·#4956: 비율 드롭다운 — 선택 시 수량 칸을 덮어쓰지 않고 비율칸에 선택 수치(20%)만 표시.
         #   이어서 매수·매도·익절·손절을 고르면 그 구분의 가능수량(매수 예수금÷현재가 · 매도 보유−미체결 매도 합) × 비율을 계산해 수량 칸에 넣는다.
         pg.evaluate(r"""(() => {
@@ -2947,7 +2980,7 @@ def t5_chart_order_lines():
               ratio_line["kind"] == "buy" and ratio_line["price"] == 25100
               and ratio_line["qty"] == ratio_line["want"] == ratio_line["qs"]["val"] == ratio["exp"] and ratio_line["qty"] > 0
               and ratio_line["inp"] == str(ratio["exp"]) and ratio_line["pctSel"] == "20" and ratio_line["qs"]["pct"] == 20
-              and ratio_line["n"] == 6, str(ratio_line)[:360])
+              and ratio_line["n"] == 4, str(ratio_line)[:360])
         # 직접 입력 — 수량 칸에 직접 넣은 값은 그대로 유지되고 주문에 쓰인다(비율 선택 해제 · 비율칸은 플레이스홀더)
         pg.evaluate(r"""(() => {
             const i = document.getElementById('chartQuickVal');
@@ -2961,7 +2994,7 @@ def t5_chart_order_lines():
         time.sleep(0.3)
         direct_line = pg.evaluate("(() => { const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1]; return {kind: d.kind, price: d.price, qty: d.qty, n: ds.length}; })()")
         check("#4294 직접 입력된 수량으로 주문선 생성 — 매수 -1.0%(호가 스냅 25,350원) 라인 수량 7주",
-              direct_line["kind"] == "buy" and direct_line["qty"] == 7 and direct_line["price"] == 25350 and direct_line["n"] == 7,
+              direct_line["kind"] == "buy" and direct_line["qty"] == 7 and direct_line["price"] == 25350 and direct_line["n"] == 5,
               str(direct_line)[:240])
         # 매도 구분 — 가능수량 = sellAvail(보유 − 미체결 매도 합 70주) · 매도·익절·손절 클릭 시 그 70주 기준으로 비율 계산
         # #5922: 아래 비율 테스트는 보유 100주를 state.positions 로 임시 주입했다가 서버의 빈 보유로 되돌린다 —
@@ -3021,7 +3054,7 @@ def t5_chart_order_lines():
               and sell10["before"]["pctSel"] == "10" and sell10["before"]["pctTxt"] == "10%"
               and sell10["after"]["val"] == 7 and sell10["after"]["inp"] == "7"
               and sell10["after"]["availLbl"] == "매도 가능" and sell10["after"]["availTxt"] == "70주"
-              and sell10["last"] == {"kind": "sell", "price": 25850, "qty": 7} and sell10["n"] == 8,
+              and sell10["last"] == {"kind": "sell", "price": 25850, "qty": 7} and sell10["n"] == 6,
               str(sell10)[:420])
         # 익절·손절도 같은 매도 가용수량(70주) 기준으로 비율 계산 — 10% = 7주
         tp_sl = pg.evaluate(r"""(() => {
@@ -3039,8 +3072,8 @@ def t5_chart_order_lines():
             return out;
         })()""")
         check("#4956 익절·손절 클릭 — 매도와 같은 보유 가용수량(70주) 기준으로 비율 계산(10% → 7주)해 수량 칸에 넣고 · #5571 보유 평단 25,000원 기준 익절 +2.0%(25,500원)·손절 -1.0%(24,750원) 라인 7주 생성",
-              tp_sl["tp"] == {"kind": "tp", "price": 25500, "qty": 7, "n": 9, "inp": "7"}
-              and tp_sl["sl"] == {"kind": "sl", "price": 24750, "qty": 7, "n": 10, "inp": "7"},
+              tp_sl["tp"] == {"kind": "tp", "price": 25500, "qty": 7, "n": 7, "inp": "7"}
+              and tp_sl["sl"] == {"kind": "sl", "price": 24750, "qty": 7, "n": 8, "inp": "7"},
               str(tp_sl)[:360])
         sell100 = pg.evaluate(r"""(() => {
             const ps = document.getElementById('chartQuickPct');
@@ -3055,7 +3088,7 @@ def t5_chart_order_lines():
         })()""")
         check("#4956 매도 비율 100% — sellAvail 70주 전체가 수량 칸(70)에 들어가고 매도 +0.5% 라인 70주 생성 · 비율칸은 '100%' 유지",
               sell100["pct"] == 100 and sell100["pctSel"] == "100" and sell100["val"] == 70 and sell100["inp"] == "70"
-              and sell100["last"] == {"kind": "sell", "price": 25750, "qty": 70} and sell100["n"] == 11,
+              and sell100["last"] == {"kind": "sell", "price": 25750, "qty": 70} and sell100["n"] == 9,
               str(sell100)[:360])
         # 매수 구분으로 전환하면(수동 주문 구분 클릭) 가능수량 표시가 매수 가능(390주)으로 돌아오고, 비율 100%로 매수 클릭 시 예수금 전체 390주
         pg.evaluate("(() => { document.querySelector('#ordSide button[data-side=buy]').click(); })()")
@@ -3076,7 +3109,7 @@ def t5_chart_order_lines():
               and buy100["before"]["availLbl"] == "매수 가능" and buy100["before"]["availQty"] > 0
               and buy100["before"]["availTxt"] == f"{buy100['before']['availQty']:,}주" and buy100["before"]["inp"] == "70"
               and buy100["after"]["val"] == buy100["before"]["availQty"] and buy100["after"]["inp"] == str(buy100["before"]["availQty"])
-              and buy100["last"] == {"kind": "buy", "price": 25450, "qty": buy100["before"]["availQty"]} and buy100["n"] == 12,
+              and buy100["last"] == {"kind": "buy", "price": 25450, "qty": buy100["before"]["availQty"]} and buy100["n"] == 10,
               str(buy100)[:420])
         # 매도 가능 0주 — 비율을 골라도 수량 칸은 그대로, 매도 클릭 시 안내 토스트만 띄우고 선을 만들지 않는다(임의 수량으로 주문선을 만들지 않음)
         sell_zero = pg.evaluate(r"""(() => {
@@ -3095,20 +3128,20 @@ def t5_chart_order_lines():
         })()""")
         pg.evaluate("(() => { if (window.__qPosSave) state.positions = window.__qPosSave; ChartOrderLines.state().pending = []; })()")
         check("#4948·#4261 매도 가능 0주에서 비율 10% + 매도 클릭 — '매도 가능 수량이 0주입니다 — 보유 0주' 안내 토스트만 띄우고 수량 칸·주문선 그대로(매도 가능 0주 표시 · 비율칸 '10%' 유지)",
-              sell_zero["before"]["pct"] == 10 and sell_zero["before"]["inp"] == str(buy100["after"]["val"]) and sell_zero["before"]["n"] == 12
-              and sell_zero["pct"] == 10 and sell_zero["inp"] == str(buy100["after"]["val"]) and sell_zero["n"] == 12
+              sell_zero["before"]["pct"] == 10 and sell_zero["before"]["inp"] == str(buy100["after"]["val"]) and sell_zero["before"]["n"] == 10
+              and sell_zero["pct"] == 10 and sell_zero["inp"] == str(buy100["after"]["val"]) and sell_zero["n"] == 10
               and sell_zero["pctSel"] == "10"
               and "매도 가능 수량이 0주입니다" in sell_zero["toast"] and "보유 0주" in sell_zero["toast"]
               and "bad" in (sell_zero["cls"] or "") and sell_zero["availLbl"] == "매도 가능" and sell_zero["availTxt"] == "0주",
               str(sell_zero)[:420])
-        # 매수 구분 복귀 + 20% 로 수량 세팅 후 드래그 → pointerup 시 수량 칸의 값 그대로 1건 주문
+        # #9741·#9750: 매수 구분 복귀 + 20% 수량 세팅 후 드래그는 가격만 바꾸고(주문 0건), [전송] 버튼 클릭으로만 정확히 1건 주문
         pg.evaluate("(() => { document.querySelector('#ordSide button[data-side=buy]').click(); })()")
         time.sleep(0.3)
         pg.select_option("#chartQuickPct", value="20")
         time.sleep(0.25)
         # 매도 라인(수량 97 > sellAvail 70) 자동 맞춤 확인용 데이터 재설정
         pg.evaluate("(() => { state.positions = window.__qPosSave; ChartOrderLines.state().pending = []; ChartOrderLines._syncQuick(); })()")
-        pg.select_option("#chartQuickSel_buy", value="-0.5")
+        pg.select_option("#chartQuickSel_buy", value="-1.5")
         time.sleep(0.3)
         rl = pg.evaluate(r"""(() => { const ds = ChartOrderLines.drafts(); const d = ds[ds.length - 1];
             const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
@@ -3122,15 +3155,24 @@ def t5_chart_order_lines():
         mid2 = pg.evaluate("window.__qCalls.length")
         pg.mouse.up()
         time.sleep(0.5)
+        rl_after_drag = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '""" + rl["id"] + r"""');
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
+            const b = it.querySelector('.col-send'); const r = b.getBoundingClientRect();
+            return {calls: window.__qCalls.length, price: d ? d.price : null, qty: d ? d.qty : null,
+                    x: r.x + r.width / 2, y: r.y + r.height / 2, modal: $('mask').classList.contains('on')}; })()""")
+        check("#9741 초안선 드래그→놓기(pointerup) — 주문 0건 · 가격만 이동(호가 스냅) · 수량·라인 유지 · 확인창 0회",
+              mid2 == 0 and rl_after_drag["calls"] == 0 and rl_after_drag["price"] != rl["price"]
+              and rl_after_drag["qty"] == rl["qty"] == rl["want"] and not rl_after_drag["modal"], str(rl_after_drag)[:300])
+        pg.mouse.click(rl_after_drag["x"], rl_after_drag["y"])
+        time.sleep(0.8)
         rup = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '""" + rl["id"] + r"""');
             const call = window.__qCalls[window.__qCalls.length - 1] || {};
-            return {calls: window.__qCalls.length, price: d ? d.price : null, qty: d ? d.qty : null, call: call,
-                    want: (window.__qWant = """ + str(rl["want"]) + """), needOrder: d ? d.needOrder : null,
+            return {calls: window.__qCalls.length, callsAll: window.__qCalls.slice(), gone: !d, call: call,
                     modal: $('mask').classList.contains('on')}; })()""")
-        check("#3743·#4294 드래그 → 떼는 순간(pointerup) 현재 위치 가격으로 매수·매도 수량 칸의 값 그대로 정확히 1건 주문(가격 호가 스냅 · 확인창 0회 · #4100 재무장)",
-              mid2 == 2 and rup["calls"] == 3 and rup["call"].get("price") == rup["price"]
-              and rup["call"].get("qty") == rup["qty"] == rl["qty"] == rup["want"] and rup["call"].get("side") == "buy"
-              and rup["call"].get("mode") == "dry" and rup["needOrder"] is True and not rup["modal"], str(rup)[:360])
+        check("#9741·#4294·#9750 [전송] 버튼 클릭 → 현재 위치 가격(호가 스냅)으로 수량 칸의 값 그대로 정확히 1건 주문(가상 연습 · 확인창 0회 · 체결 후 초안 라인 제거)",
+              rup["calls"] == 1 and rup["gone"] and rup["call"].get("price") == rl_after_drag["price"]
+              and rup["call"].get("qty") == rl["qty"] == rup["call"].get("qty") and rup["call"].get("qty") == rl["want"]
+              and rup["call"].get("side") == "buy" and rup["call"].get("mode") == "dry" and not rup["modal"], str(rup)[:360])
         # --- 14) #3782 손절(sl) 즉시 체결 방지 안전 가드 — 계획선 표시·드래그만 · pointerup/[주문] 절대 전송 0건
         pg.evaluate(r"""(() => {
             window.__qToasts.length = 0;
@@ -3210,11 +3252,10 @@ def t5_chart_order_lines():
                         tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
                         modal: $('mask').classList.contains('on'), toasts: window.__qToasts.slice(-4)};
             }""", sl0["id"])
-            check("#3782 손절(sl) 라인 드래그 해제(pointerup) — /api/manual_order 요청 0건 · '손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다' 토스트 · 라인은 계획선으로 유지(가격만 이동 · 라벨 (계획) · [주문] title 안내)",
+            check("#3782·#9741 손절(sl) 라인 드래그 해제(pointerup) — /api/manual_order 요청 0건 · 라인은 계획선으로 유지(가격만 이동 · 라벨 (계획) · [전송] 버튼 없음)",
                   sl_during == sl0["calls"] and sl_up["calls"] == sl0["calls"]
                   and sl_up["exists"] and sl_up["n"] == sl0["n"] and sl_up["needOrder"] is True
                   and sl_up["price"] != sl0["price"]
-                  and any("손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in t for t in sl_up["toasts"])
                   and not sl_up["modal"] and "(계획)" in sl0["tag"]
                   and sl0["hasSubmit"] is False and sl0["hasQx"] is True,
                   str(sl_up) + " start=" + str(sl0)[:220])
@@ -3299,7 +3340,7 @@ def t5_chart_order_lines():
             check("#3782 손절 라인 [×] 버튼 클릭 — 기존대로 계획선 삭제 + 주문 0건",
                   sl_x is not None and not sl_del["exists"] and sl_del["n"] == sl0["n"] - 1
                   and sl_del["calls"] == sl0["calls"] and not sl_del["modal"], str(sl_del))
-        # 회귀 — 기존 매도·익절 드래그 → pointerup 은 그대로 1건 주문(가드가 다른 종류를 막지 않음)
+        # 회귀 — 기존 매도·익절도 드래그는 가격만 이동(주문 0건), [전송] 버튼 클릭으로 정확히 1건 주문(가드가 다른 종류를 막지 않음)
         #   #5571·#5572: 앞에서 지운 보유를 되살려 매도 가능 수량(100주)이 있도록 한다(매도 주문은 보유 필요)
         conb = _sq3.connect(wd.db_path_for(run_dir, "dry"))
         try:
@@ -3337,17 +3378,32 @@ def t5_chart_order_lines():
             time.sleep(0.45)
             res = pg.evaluate("""(id) => {
                 const d = ChartOrderLines.drafts().find(x => x.id === id);
+                const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+                const b = it ? it.querySelector('.col-send') : null;
+                const r = b ? b.getBoundingClientRect() : null;
                 return {calls: window.__qCalls.length, last: window.__qCalls[window.__qCalls.length - 1] || {},
                         price: d ? d.price : null, needOrder: d ? d.needOrder : null,
+                        send: r ? {x: r.x + r.width / 2, y: r.y + r.height / 2, txt: b.innerText.trim()} : null,
                         modal: $('mask').classList.contains('on')};
             }""", ln["id"])
-            ok = (res["calls"] == ln["calls"] + 1 and res["last"].get("side") == _side
-                  and res["last"].get("qty") == 10 and res["last"].get("price") == res["price"]
-                  and res["last"].get("mode") == "dry" and res["needOrder"] is True and not res["modal"])
+            drag_ok = (res["calls"] == ln["calls"] and res["price"] != ln["price"] and res["send"]
+                       and res["send"]["txt"] == "전송" and not res["modal"])
+            if res["send"]:
+                pg.mouse.click(res["send"]["x"], res["send"]["y"])
+                time.sleep(0.8)
+            res2 = pg.evaluate("""(id) => {
+                const d = ChartOrderLines.drafts().find(x => x.id === id);
+                return {calls: window.__qCalls.length, last: window.__qCalls[window.__qCalls.length - 1] || {},
+                        gone: !d, modal: $('mask').classList.contains('on')};
+            }""", ln["id"])
+            ok = (drag_ok and res2["calls"] == ln["calls"] + 1 and res2["gone"]
+                  and res2["last"].get("side") == _side and res2["last"].get("qty") == 10
+                  and res2["last"].get("price") == res["price"] and res2["last"].get("mode") == "dry"
+                  and not res2["modal"])
             guard_ok = guard_ok and ok
-            guard_detail.append((_k, res))
-        check("#3782 회귀 — 기존 매도·익절 드래그 → pointerup 은 그대로 정확히 1건 주문(가드가 다른 종류를 막지 않음)",
-              guard_ok, str(guard_detail)[:400])
+            guard_detail.append((_k, {"drag": res, "send": res2}))
+        check("#3782·#9741 회귀 — 매도·익절도 드래그는 주문 0건(가격만 이동), [전송] 버튼 클릭으로 정확히 1건 주문(가드가 다른 종류를 막지 않음)",
+              guard_ok, str(guard_detail)[:500])
         pg.evaluate("(() => { if (window.__qOrigApi) window.api = window.__qOrigApi; if (window.__qOrigToast) window.toast = window.__qOrigToast; })()")
         pg.evaluate("setModeQuiet('live')")
         pg.wait_for_function("state && state.mode==='live'", timeout=15000)
@@ -4481,14 +4537,14 @@ def t9_live_ws_sync_4100():
           and 'try { if (typeof paintChartRef === "function") paintChartRef(); } catch(e){}   // #3933: 호가 응답의 ref(기준가)로 헤더·드롭다운·배지 동기화' in src
           and 'try { if (typeof paintChartRef === "function") paintChartRef(); } catch(e){}\n    renderLeft();' in src,
           "")
-    check("#4100·#4956 정적 — chart_order_lines: 현재가·출처가 바뀌면 paintChartRef(force=true) 호출에서도 라벨 % 재계산(sigChanged) · 모든 주문선(호가 클릭선 source:book 포함) 드래그→떼면 즉시 주문하도록 생성·전송 후 무장(needOrder=true) · 전송 수량은 라인 자체 수량 기준(없으면 수량칸 값 폴백 — 비율은 클릭 시 수량칸에 계산된 값)",
+    check("#4100·#4956·#9741 정적 — chart_order_lines: 현재가·출처가 바뀌면 paintChartRef(force=true) 호출에서도 라벨 % 재계산(sigChanged) · 드래그 발주 경로 없음(submitQuickDraft 미존재) · 초안선은 needOrder 플래그만 표시용으로 유지",
           "const sigChanged = (sig !== S.quickSig);" in js
           and "if (sigChanged && S.drafts.length){ recalcAllPcts(); paint(); }" in js
           and "let qty = Math.floor(Number(d.qty) || 0);" in js
-          and "if (!(qty > 0)) qty = quickQty(kind, price, true);" in js
-          and "d.needOrder = true;               // #4100: 호가 클릭선도" in js
+          and "d.needOrder = true;               // #9741: 초안선 표시용 플래그" in js
           and "made.forEach(m => { m.d.needOrder = true; });" in js
-          and js.count("if (df) df.needOrder = true;") >= 3,
+          and "submitQuickDraft" not in js
+          and js.count("if (df) df.needOrder = true;") >= 2,
           f"arm_count={js.count('if (df) df.needOrder = true;')}")
     check("#4248·#6137·#7864 체결음 — 소리는 실제 체결(state.fills 신규)에서만: playFillSound 호출은 정의·켬 미리듣기·watchFillSound(신규 체결)·설정 미리듣기 4곳뿐(체결수신1.wav Audio 재생) · 모드 전환 시 기준 재설정 · chart_order_lines 에 소리 호출 0(pointerup·주문 요청 소리 없음)",
           "if (SND.mode !== mkey){ SND.mode = mkey; SND.seen = new Set(fills.map(fillKeyOf)); return; }" in src
@@ -4759,16 +4815,27 @@ def t10_dry_drag_direct_4100():
         pg.mouse.up()
         time.sleep(0.9)
         r3 = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '%s');
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + '%s' + '"]');
+            const b = it ? it.querySelector('.col-send') : null; const br = b ? b.getBoundingClientRect() : null;
             return {last: window.__dCalls.slice(-1), n: window.__dCalls.length, price: d ? d.price : null,
-                    qty: d ? d.qty : null, needOrder: d ? d.needOrder : null,
+                    qty: d ? d.qty : null, needOrder: d ? d.needOrder : null, send: br ? {x: br.x + br.width / 2, y: br.y + br.height / 2, txt: b.innerText.trim()} : null,
+                    toasts: window.__dToasts.slice(-2), modal: $('mask').classList.contains('on')}; })()""" % (r2["id"], r2["id"]))
+        check("#9741 긴급 — 호가 클릭 라인(source:book) 드래그 → pointerup — /api/manual_order 추가 0건 · 가격만 이동 · 라인 유지 · [전송] 버튼이 보인다",
+              r3["n"] == r2["calls"] and r3["price"] != r2["price"] and r3["qty"] == 10
+              and r3["send"] and r3["send"]["txt"] == "전송" and not r3["modal"], str(r3)[:360])
+        if r3["send"]:
+            pg.mouse.click(r3["send"]["x"], r3["send"]["y"])
+            time.sleep(0.9)
+        r3s = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '%s');
+            return {last: window.__dCalls.slice(-1), n: window.__dCalls.length, gone: !d,
                     toasts: window.__dToasts.slice(-2), modal: $('mask').classList.contains('on')}; })()""" % r2["id"])
-        check("#4100 호가 클릭 라인(source:book) 드래그 → pointerup — [주문] 버튼 없이 /api/manual_order 1건 자동 발송(라인 자체 수량 10주 유지) · 가상 체결 토스트",
-              r3["n"] == r2["calls"] + 1 and r3["last"][0].get("side") == "buy"
-              and r3["last"][0].get("price") == r3["price"] and r3["last"][0].get("qty") == r3["qty"] == 10
-              and any("가상 연습 매수" in t.get("m", "") for t in r3["toasts"])
-              and r3["needOrder"] is True and not r3["modal"], str(r3)[:340])
+        check("#9741·#9750 호가 클릭 라인(source:book) [전송] 버튼 클릭 — /api/manual_order 정확히 1건(이동한 가격·10주) · 가상 체결 토스트 · 체결 후 초안 라인 제거",
+              r3s["n"] == r2["calls"] + 1 and r3s["last"][0].get("side") == "buy"
+              and r3s["last"][0].get("price") == r3["price"] and r3s["last"][0].get("qty") == 10
+              and r3s["gone"] and any("가상 연습 매수" in t.get("m", "") for t in r3s["toasts"])
+              and not r3s["modal"], str(r3s)[:340])
 
-        # 3) 드롭다운 매수(-1.0%) 라인 → 드래그(매도1호가 이상으로) → pointerup 즉시 1건 체결 · 라인 유지·재무장 → 다시 끌면 새 주문 1건(통일)
+        # 3) 드롭다운 매수(-1.0%) 라인 → 드래그(매도1호가 이상으로)는 가격만 이동(주문 0건) → [전송] 클릭으로 1건 체결
         pg.select_option("#chartQuickSel_buy", value="-1.0")
         time.sleep(0.3)
         b0 = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().slice(-1)[0];
@@ -4783,31 +4850,26 @@ def t10_dry_drag_direct_4100():
         pg.mouse.up()
         time.sleep(0.9)
         b1 = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '%s');
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + '%s' + '"]');
+            const b = it ? it.querySelector('.col-send') : null; const br = b ? b.getBoundingClientRect() : null;
             return {last: window.__dCalls.slice(-1), n: window.__dCalls.length, price: d ? d.price : null,
-                    needOrder: d ? d.needOrder : null, toasts: window.__dToasts.slice(-2),
-                    pos: (state.positions || []).map(p => [p.code, p.qty]), modal: $('mask').classList.contains('on')}; })()""" % b0["id"])
-        check("#4100 dry 매수 라인 드래그 → pointerup 즉시 /api/manual_order 1건(호가 스냅 가격·앞쪽 수량 10주) · 가상 체결 성공 토스트 · 라인 유지·다시 무장(needOrder=true)",
-              b1["n"] == b0["n"] + 1 and b1["last"][0].get("side") == "buy"
-              and b1["last"][0].get("price") == b1["price"] and b1["last"][0].get("qty") == 10
-              and b1["needOrder"] is True
-              and any("가상 연습 매수" in t.get("m", "") for t in b1["toasts"])
-              and len(b1["pos"]) > 0 and not b1["modal"],
-              str(b1)[:380])
-        bn = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '%s');
-            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]');
-            const r = it.querySelector('.col-tag').getBoundingClientRect();
-            return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()""" % b0["id"])
-        pg.mouse.move(bn["x"], bn["y"])
-        time.sleep(0.25)
-        pg.mouse.down()
-        pg.mouse.move(bn["x"], bn["y"] - 16, steps=4)
-        time.sleep(0.15)
-        pg.mouse.up()
-        time.sleep(0.9)
-        b2 = pg.evaluate("(() => ({n: window.__dCalls.length, last: window.__dCalls.slice(-1)[0] || {}}))()")
-        check("#4100 통일 — 체결 뒤 라인이 남아 있어도 다시 끌어 놓으면 버튼 없이 새 주문 1건 자동 발송(요청 +1)",
-              b2["n"] == b1["n"] + 1 and b2["last"].get("side") == "buy" and b2["last"].get("mode") == "dry",
-              f"{b2} vs {b1['n']}")
+                    needOrder: d ? d.needOrder : null, send: br ? {x: br.x + br.width / 2, y: br.y + br.height / 2, txt: b.innerText.trim()} : null,
+                    toasts: window.__dToasts.slice(-2), modal: $('mask').classList.contains('on')}; })()""" % (b0["id"], b0["id"]))
+        check("#9741 긴급 — dry 매수 드롭다운 라인 드래그 → pointerup — /api/manual_order 추가 0건 · 가격만 이동 · 라인 유지 · [전송] 버튼 표시",
+              b1["n"] == b0["n"] and b1["price"] != b0["price"] and b1["send"] and b1["send"]["txt"] == "전송"
+              and not b1["modal"], str(b1)[:360])
+        if b1["send"]:
+            pg.mouse.click(b1["send"]["x"], b1["send"]["y"])
+            time.sleep(0.9)
+        b1s = pg.evaluate(r"""(() => { const d = ChartOrderLines.drafts().find(x => x.id === '%s');
+            return {last: window.__dCalls.slice(-1), n: window.__dCalls.length, gone: !d,
+                    toasts: window.__dToasts.slice(-2), pos: (state.positions || []).map(p => [p.code, p.qty]),
+                    modal: $('mask').classList.contains('on')}; })()""" % b0["id"])
+        check("#9741·#9750 dry 매수 라인 [전송] 버튼 클릭 → /api/manual_order 정확히 1건(호가 스냅 가격·10주) · 가상 체결 성공 토스트 · 체결 후 초안 라인 제거",
+              b1s["n"] == b0["n"] + 1 and b1s["last"][0].get("side") == "buy"
+              and b1s["last"][0].get("price") == b1["price"] and b1s["last"][0].get("qty") == 10
+              and b1s["gone"] and any("가상 연습 매수" in t.get("m", "") for t in b1s["toasts"])
+              and len(b1s["pos"]) > 0 and not b1s["modal"], str(b1s)[:380])
         check("#4100 Playwright 드래그 주문 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback
@@ -6101,13 +6163,14 @@ def t15_orderline_multiselect_4719():
     if col is not None:
         js = col.order_lines_js()
         css = col.order_lines_css()
-        check("#4719 정적 — 다중 선택 상태(S.selected) · 단순 클릭 토글(toggleSelect · DRAG_TH=4) · 같은 가격 폭 미리보기(groupDeltaPrice) · 일괄 실행(runGroupDrop · submitQuickDraftAsync) · ESC·빈 영역·종목 변경 초기화",
+        check("#4719·#9741 정적 — 다중 선택 상태(S.selected) · 단순 클릭 토글(toggleSelect · DRAG_TH=4) · 같은 가격 폭 미리보기(groupDeltaPrice) · 일괄 이동(runGroupDrop: 초안=가격만, 미체결=정정) · ESC·빈 영역·종목 변경 초기화",
               "selected: []," in js
               and "function toggleSelect(id){" in js and "const DRAG_TH = 4;" in js
               and "function groupDeltaPrice(g, delta){" in js
               and "const np = (m.id === d.id) ? price : groupDeltaPrice(m, delta);" in js
               and "d.deltaPrice = delta;" in js
-              and "async function runGroupDrop(d){" in js and "async function submitQuickDraftAsync(id){" in js
+              and "async function runGroupDrop(d){" in js and "submitQuickDraft" not in js
+              and "if (df){ draftMoved += 1; continue; }" in js
               and "if (S.selected.length){ clearSelection(); return; }" in js
               and 'if (t.closest("#chartBox") || t.id === "chart") clearSelection();' in js
               and "S.selected = [];                          /* #4719: 종목이 바뀌면 다중 선택 상태도 초기화 */" in js
@@ -6125,8 +6188,10 @@ def t15_orderline_multiselect_4719():
               and ".col-selbar.on{display:flex}" in css
               and 'class="col-tag" role="button" aria-pressed="false"' in js
               and 'tagSel.setAttribute("aria-pressed", selNow ? "true" : "false");' in js
-              and "if (isSlPlan(df)){ blocked += 1; continue; }" in js
-              and '손절 계획선 " + n(blocked) + "건은 위치만 이동 — 즉시 매도 차단(" + SL_GUARD_MSG + ")"' in js
+              and "if (isSlPlan(df)){ blocked += 1; continue; }" not in js
+              and "if (draftMoved) parts.push(\"초안 \" + n(draftMoved) + \"개 가격 변경\");" in js
+              and "if (df){ draftMoved += 1; continue; }" in js
+              and "manual_order" not in js.split("async function runGroupDrop(d){")[1].split("function onLayerClick(ev){")[0]
               and 'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in js, "")
     try:
         from playwright.sync_api import sync_playwright
@@ -6276,7 +6341,7 @@ def t15_orderline_multiselect_4719():
                     nSide: document.querySelectorAll('#chartOrderLines [data-act="side"]').length,
                     nClose: it ? it.querySelectorAll('[data-act="close"]').length : -1,
                     calls: window.__mCalls.length}; })()""" % ids[1])
-        check("#5613·#4719 라인 내부 버튼은 [×](.col-qx) 하나뿐(호버 바·[매수/매도] 없음) — 선택 상태 그대로 [선1, 선2] · 주문 요청 0건",
+        check("#5613·#4719·#9741 라인 내부에 호버 바·[매수/매도] 없음 · [×](.col-qx) 1개(+초안 [전송] 버튼)뿐 — 선택 상태 그대로 [선1, 선2] · 주문 요청 0건",
               st3["sel"] == [ids[0], ids[1]] and st3["nBar"] == 0 and st3["nSide"] == 0 and st3["nClose"] == 1
               and st3["calls"] == 0, str(st3)[:220])
 
@@ -6346,14 +6411,13 @@ def t15_orderline_multiselect_4719():
         st8 = pg.evaluate("__info()")
         calls8 = [x for x in st8["calls"][ncall0:] if "/api/manual_order" in x["u"]]
         tog8 = [t for t in st8["toasts"] if "일괄 이동" in t["m"]]
-        check("#4719 pointerup → 선택된 모든 선에 대해 일괄 주문 전송 — /api/manual_order 2건(선1→선2 순서 · 각 선의 새 가격 · buy · dry) · 요약 토스트 '일괄 이동 +Δ원 · 주문 2건' · 라인 유지·재무장",
-              len(calls8) == 2
-              and calls8[0]["body"]["price"] == midp[ids[0]] and calls8[1]["body"]["price"] == midp[ids[1]]
-              and calls8[0]["body"]["qty"] == qty0[ids[0]] and calls8[1]["body"]["qty"] == qty0[ids[1]]
-              and all(x["body"]["side"] == "buy" and x["body"]["mode"] == "dry" for x in calls8)
+        p8 = {x["id"]: x["price"] for x in st8["drafts"]}
+        check("#4719·#9741 pointerup — 초안선은 일괄 이동해도 /api/manual_order 0건(가격만 저장) · 요약 토스트 '일괄 이동 +Δ원 · 초안 2개 가격 변경' · 라인 유지",
+              len(calls8) == 0
+              and p8[ids[0]] == midp[ids[0]] and p8[ids[1]] == midp[ids[1]]
               and len(tog8) == 1 and ("일괄 이동 +" in tog8[0]["m"] or "일괄 이동 -" in tog8[0]["m"])
-              and "주문 2건" in tog8[0]["m"] and tog8[0]["bad"] is False
-              and st8["toast"].startswith("일괄 이동") and "주문 2건" in st8["toast"]
+              and "초안 2개 가격 변경" in tog8[0]["m"] and tog8[0]["bad"] is False
+              and st8["toast"].startswith("일괄 이동") and "초안 2개 가격 변경" in st8["toast"]
               and all(x["needOrder"] for x in st8["drafts"]) and not st8["modal"],
               str({"calls8": calls8, "tog8": tog8, "drafts": st8["drafts"]})[:520])
 
@@ -6381,11 +6445,9 @@ def t15_orderline_multiselect_4719():
         orders9 = [x for x in st9b["calls"][n0:] if "/api/manual_order" in x["u"]]
         tog9 = [t for t in st9b["toasts"] if "일괄 이동" in t["m"]]
         sl9 = next(x for x in st9b["drafts"] if x["kind"] == "sl")
-        check("#4719 손절(sl) 가드 유지 — 그룹에 손절 계획선이 있어도 즉시 매도 주문 0건(매수선 1건만) · 요약 토스트 '손절 계획선 1건은 위치만 이동 — 즉시 매도 차단' + '손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다' · 손절선은 옮긴 가격으로 계획선 유지",
-              len(orders9) == 1 and orders9[0]["body"]["side"] == "buy" and orders9[0]["body"]["price"] == mp9[ids[0]]
-              and not any(x["body"].get("side") == "sell" for x in orders9)
-              and tog9 and "손절 계획선 1건" in tog9[-1]["m"] and "즉시 매도 차단" in tog9[-1]["m"]
-              and "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다" in tog9[-1]["m"] and tog9[-1]["bad"] is True
+        check("#4719·#9741 손절(sl) 계획선이 그룹에 포함돼도 드래그는 가격만 이동 — /api/manual_order 0건 · 요약 토스트 '초안 2개 가격 변경' · 손절선은 옮긴 가격으로 계획선 유지",
+              len(orders9) == 0
+              and tog9 and "초안 2개 가격 변경" in tog9[-1]["m"] and tog9[-1]["bad"] is False
               and sl9["price"] == mp9[ids[2]] and sl9["needOrder"] is True and sl9["kind"] == "sl",
               str({"orders9": orders9, "tog9": tog9, "sl9": sl9})[:520])
 
@@ -6405,11 +6467,10 @@ def t15_orderline_multiselect_4719():
         time.sleep(1.0)
         st10 = pg.evaluate("__info()")
         orders10 = [x for x in st10["calls"][n1:] if "/api/manual_order" in x["u"]]
-        check("#4719 선택되지 않은 선을 드래그 → 기존 단일 드래그 호환 — 그 선만 이동(선택된 선1·손절 가격 불변) · /api/manual_order 1건 · 일괄 요약 토스트 없음",
+        check("#4719·#9741 선택되지 않은 선을 드래그 → 그 선만 가격 이동(선택된 선1·손절 가격 불변) · /api/manual_order 0건 · 새 토스트 없음",
               d10 != 0 and mp10[ids[0]] == q_start[ids[0]] and mp10[ids[2]] == q_start[ids[2]]
-              and len(orders10) == 1 and orders10[0]["body"]["price"] == mp10[ids[1]]
-              and "일괄 이동" not in st10["toast"],
-              str({"d10": d10, "orders10": orders10, "toast": st10["toast"]})[:420])
+              and len(orders10) == 0 and len(st10["toasts"]) == len(st9b["toasts"]),
+              str({"d10": d10, "orders10": orders10, "nToast": len(st10["toasts"]) - len(st9b["toasts"])})[:420])
 
         # 11) 움직임 없는 단순 클릭은 주문이 아니라 선택 토글 (드래그 임계 4px)
         n2 = len(st10["calls"])
@@ -6497,16 +6558,16 @@ def t15_orderline_multiselect_4719():
             mods16 = [x for x in addc if "/api/order_modify" in x["u"]]
             ords16 = [x for x in addc if "/api/manual_order" in x["u"]]
             tog16 = [t for t in st16["toasts"] if "일괄 이동" in t["m"]]
-            check("#4719 pointerup → 일괄 정정(미체결 2건: /api/order_modify 각 새 가격·qty 10·live) + 일괄 주문(계획선 1건: /api/manual_order buy·live·confirm LIVE) 순서대로 실행 · 요약 토스트 '주문 1건 · 미체결 정정 2건'",
-                  len(mods16) == 2 and len(ords16) == 1
+            dr16 = next((x for x in st16["drafts"] if x["id"] == did), None)
+            check("#4719·#9741·#9750 pointerup — 미체결(실선) 2건만 /api/order_modify 각 새 가격·qty 10·live · 초안(점선) 1건은 /api/manual_order 0건(가격만 이동) · 요약 토스트 '초안 1개 가격 변경 · 미체결 정정 2건'",
+                  len(mods16) == 2 and len(ords16) == 0
                   and mods16[0]["body"].get("odno") == "0000004711" and mods16[1]["body"].get("odno") == "0000004712"
                   and mods16[0]["body"].get("price") == p1n and mods16[1]["body"].get("price") == p2n
                   and all(x["body"].get("qty") == 10 and x["body"].get("mode") == "live" for x in mods16)
-                  and ords16[0]["body"].get("price") == dr15["price"] and ords16[0]["body"].get("side") == "buy"
-                  and ords16[0]["body"].get("mode") == "live" and ords16[0]["body"].get("confirm") == "LIVE"
-                  and tog16 and "일괄 이동" in tog16[-1]["m"] and "주문 1건" in tog16[-1]["m"] and "미체결 정정 2건" in tog16[-1]["m"] and tog16[-1]["bad"] is False
+                  and dr16 is not None and dr16["price"] == dr15["price"]
+                  and tog16 and "일괄 이동" in tog16[-1]["m"] and "초안 1개 가격 변경" in tog16[-1]["m"] and "미체결 정정 2건" in tog16[-1]["m"] and tog16[-1]["bad"] is False
                   and st16["toast"].startswith("일괄 이동") and not st16["modal"],
-                  str({"mods16": mods16, "ords16": ords16, "tog16": tog16})[:560])
+                  str({"mods16": mods16, "ords16": ords16, "dr16": dr16, "tog16": tog16})[:560])
         check("#4719 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback
@@ -6784,8 +6845,8 @@ def t17_quick_ratio_4948():
           and "applyQuickRatioForSide(kind, true);" in js
           and "if (S.quick.pct > 0 && !(qRatio > 0)) return;" in js,
           f"ars={i_ars}")
-    check("#4952·#4709·#4766 정적 — 상시 설명 문구 추가 없음(안내문 '드래그 시 주문 · 미체결 대기' 유지) · 수량 입력칸 숫자 우측 정렬(tabular-nums) · 비율 select 문자 좌측 정렬(text-align:right 없음)",
-          ">드래그 시 주문 · 미체결 대기</span>" in js
+    check("#4952·#4709·#4766·#9741 정적 — 상시 설명 문구 추가 없음(안내문 '드래그 = 가격 이동 · [전송] = 주문' 유지) · 수량 입력칸 숫자 우측 정렬(tabular-nums) · 비율 select 문자 좌측 정렬(text-align:right 없음)",
+          ">드래그 = 가격 이동 · [전송] = 주문</span>" in js
           and ".colq-inp{" in css and "text-align:right;font-variant-numeric:tabular-nums" in css
           and ".colq-pct{" in css and "text-align:right" not in css.split(".colq-pct{")[1].split("}")[0]
           and 'id="chartQuickPct"' in js and "비율(%)" in js,
@@ -6838,7 +6899,7 @@ def t17_quick_ratio_4948():
               init["opts"] == ["비율(%)", "5%", "10%", "20%", "30%", "40%", "50%", "100%"] and init["groupCount"] == 0
               and init["selVal"] == "" and init["val"] == "10" and init["pct"] == 0 and init["side"] == "buy"
               and init["availQty"] == init["expAvail"] == 390 and init["availLbl"] == "매수 가능"
-              and init["availTxt"] == "390주" and init["hint"] == "드래그 시 주문 · 미체결 대기",
+              and init["availTxt"] == "390주" and init["hint"] == "드래그 = 가격 이동 · [전송] = 주문",
               str(init)[:400])
         # ① 비율 선택만 — 수량 칸(10)을 덮어쓰지 않고 비율칸에 '20%' 수치만 표시
         pg.select_option("#chartQuickPct", value="20")
@@ -6966,10 +7027,10 @@ def t17_quick_ratio_4948():
                         .filter(e => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0)
                         .map(e => parseFloat(getComputedStyle(e).fontSize)))};
         })()""")
-        check("#4948·#3787 1440px 한 줄 레이아웃 — 빠른주문 줄 높이 ≤34px · 가로 넘침 0 · 자식 겹침 0 · 안내문 '드래그 시 주문 · 미체결 대기' 말줄임 없음 · 비율칸·'매수 가능' 가능수량칸 줄 안에 온전히 표시 · 글자 12px 이상",
+        check("#4948·#3787·#9741 1440px 한 줄 레이아웃 — 빠른주문 줄 높이 ≤34px · 가로 넘침 0 · 자식 겹침 0 · 안내문 '드래그 = 가격 이동 · [전송] = 주문' 말줄임 없음 · 비율칸·'매수 가능' 가능수량칸 줄 안에 온전히 표시 · 글자 12px 이상",
               lay["vw"] == 1440 and lay["bh"] <= 34 and lay["bsw"] <= lay["bcw"] + 1
               and not lay["overlaps"] and lay["inBar"] and lay["pctInBar"] and lay["availInBar"]
-              and lay["hintTxt"] == "드래그 시 주문 · 미체결 대기" and lay["hsw"] <= lay["hcw"] + 1
+              and lay["hintTxt"] == "드래그 = 가격 이동 · [전송] = 주문" and lay["hsw"] <= lay["hcw"] + 1
               and lay["fontMin"] >= 12,
               str(lay)[:420])
         # ⑥ 390px 모바일 — 줄바꿈으로 가로 넘침 0 · 비율칸·가능수량칸·4개 드롭다운 모두 화면 안
@@ -7240,9 +7301,9 @@ def t19_orderlines_5390_5391():
           and ".col-band{position:absolute;display:none;border:1px solid #ffd166;background:rgba(255,209,102,.12);pointer-events:none;z-index:9}" in css
           and ".col-band.on{display:block}" in css,
           "")
-    check("#5424·#5434 안내문 정리 — 우측 상단 빠른주문 안내문이 '드래그 시 주문 · 미체결 대기'(#5700 거짓 안내문 정정) · '손 떼면 주문' 잔존 0",
-          '>드래그 시 주문 · 미체결 대기</span>' in js
-          and '? "드래그 시 주문 · 미체결 대기"' in js
+    check("#5424·#5434·#9741 안내문 정리 — 빠른주문 안내문이 '드래그 = 가격 이동 · [전송] = 주문'(초안 드래그는 주문 아님) · '손 떼면 주문' 잔존 0",
+          '>드래그 = 가격 이동 · [전송] = 주문</span>' in js
+          and '? "드래그 = 가격 이동 · [전송] = 주문"' in js
           and "가격 도달 시 자동 주문" not in js
           and "손 떼면 주문" not in js and "손을 떼는 순간 그 가격에" not in js
           and "끌었다 놓으면 주문" not in js,
@@ -7824,7 +7885,7 @@ def t20_chart_cancel_avg_manual_5456_5494_5509():
           and "if (left > maxL) left = maxL;" in js
           and "let top = -BH / 2;" in js
           and "openItem(id, ev.clientX, ev.clientY);" in js
-          and 'if (t && t.closest && t.closest(".col-qx")) return;' in js
+          and 'if (t && t.closest && (t.closest(".col-qx") || t.closest(".col-send"))) return;' in js
           and '<button type="button" class="col-qx" data-act="close"' in js,
           "")
     check("#5494~#5495 → #6296~#6313 정적 — chMkAvgPrice 수량 가중 평균(sum(price*qty)/sum(qty) · qty 없으면 단순 평균) · 그룹 avgPrice 를 원형 체결점(●)·가격표 높이에 사용 · markerHitTest 도 같은 평균",
@@ -8950,12 +9011,15 @@ def t21_p0_orderlines_5700():
         import chart_order_lines as col
         js = col.order_lines_js()
         src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
-        check("#5700 P0 정적 — [초안] 배지 표기 · ORDER_MOVE_TH=12(세로 이동·가격 변경 시에만 주문) · 가로 흔들림 차단(dy < dx) · 가짜 '가격 도달 시 자동 주문' 잔존 0",
-              '[초안] " + kindTxt(qk)' in js and 'const ORDER_MOVE_TH = 12;' in js
-              and 'if (!(dy >= ORDER_MOVE_TH)) return false;' in js and 'if (dy < dx) return false;' in js
-              and 'return (p1 > 0) && (p1 !== p0);' in js
+        check("#5700 P0·#9741·#9755 정적 — [초안] 배지 표기 · 드래그 자동 발주 경로(ORDER_MOVE_TH·dragOrderEnough·submitQuickDraft) 제거 · 초안 드래그는 가격만 저장 · 명시적 전환([전송] 버튼·더블클릭 onLayerDblClick → submitDraft / 실선 revertPendingToDraft) · 가짜 '가격 도달 시 자동 주문' 잔존 0",
+              '[초안] " + kindTxt(qk)' in js
+              and 'const ORDER_MOVE_TH' not in js and 'function dragOrderEnough' not in js and 'submitQuickDraft' not in js
+              and 'function submitDraft(id){' in js and 'class="col-send" data-act="submit"' in js
+              and 'function onLayerDblClick(ev){' in js and 'el.addEventListener("dblclick", onLayerDblClick);' in js
+              and 'function revertPendingToDraft(p){' in js
+              and 'recalcDraftPct(df); saveDrafts(); paint(); position(); broadcastOrderLines("draft");' in js
               and "가격 도달 시 자동 주문" not in js and "가격에 도달하면 자동으로 주문합니다" not in js
-              and "드래그 시 주문 · 미체결 대기" in js, "")
+              and "드래그 = 가격 이동 · [전송] = 주문" in js, "")
         check("#5700 P0 정적 — submitDraft in-flight 가드(S.submitting) · 원자적 교체(초안 제거 전 임시 '접수중' 미체결 선으로 교체 · pendingTemp) · loadPending AbortController 7초 타임아웃 · pendingBusy 12초 강제 해제 · visibilitychange 즉시 강제 갱신",
               'if (S.submitting[id]) return;' in js and 'S.submitting[id] = true;' in js
               and 'delete S.submitting[id];' in js
@@ -9047,10 +9111,9 @@ def t21_p0_orderlines_5700():
                     needOrder: d ? d.needOrder : null, toast: ($('toast') || {}).innerText || '',
                     toastCls: ($('toast') || {}).className || ''};
         })()""" % d0["id"])
-        check("#5700 P0 미세 흔들림 오발주 차단 — 6px 가로+5px 세로(4px 초과) 흔들림은 /api/manual_order 0건 · 가격 원복 · 초안 유지(needOrder=true)",
-              r1["calls"] == d0["calls"] and r1["exists"] and r1["price"] == d0["price"]
-              and r1["needOrder"] is True and "주문하지 않았습니다" in r1["toast"]
-              and "12px 이상" in r1["toast"], str(r1)[:300])
+        check("#9741 긴급 — 6px 가로+5px 세로 작은 흔들림 드래그도 /api/manual_order 0건 · 초안 유지(needOrder=true) · 주문 토스트 없음",
+              r1["calls"] == d0["calls"] and r1["exists"] and r1["needOrder"] is True
+              and "가상 연습" not in r1["toast"] and "주문하지 않았습니다" not in r1["toast"], str(r1)[:300])
 
         # ---------- 2) 접수 시 선이 1프레임도 사라지지 않는다 — 초안→'접수중'→실제 미체결 원자적 교체 ----------
         pg.evaluate(r"""(() => {
@@ -9071,6 +9134,13 @@ def t21_p0_orderlines_5700():
         pg.mouse.move(d0["x"], d0["y"] + 30, steps=6)
         time.sleep(0.1)
         pg.mouse.up()
+        time.sleep(0.5)
+        # #9741·#9755: 드래그만으로는 주문되지 않는다 — 명시적 [전송] 버튼 클릭으로 발주(초안→접수중→미체결 원자적 교체 검증)
+        snd0 = pg.evaluate(r"""(() => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + '%s' + '"]');
+            const b = it ? it.querySelector('.col-send') : null; if (!b) return null;
+            const r = b.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2, txt: b.innerText.trim()}; })()""" % d0["id"])
+        if snd0:
+            pg.mouse.click(snd0["x"], snd0["y"])
         time.sleep(1.3)
         r2 = pg.evaluate(r"""(() => {
             const d = ChartOrderLines.drafts().find(x => x.id === '%s');
@@ -9085,8 +9155,9 @@ def t21_p0_orderlines_5700():
         })()""" % d0["id"])
         acc_p = next((p_ for p_ in r2["pending"] if p_.get("side") == "buy" and int(p_.get("qty") or 0) == 10), None)
         saw_temp = any(any("접수중" in t for t in fr["tags"]) for fr in r2["frames"])
-        check("#5700 P0 원자적 교체 — 드래그로 접수된 주문은 초안을 먼저 지우지 않고 같은 자리 임시 '접수중' 미체결 선으로 바꾼 뒤, /api/my_orders 실제 미체결 선으로 교체(중간 빈 화면 0프레임 · minItems >= 1)",
-              r2["calls"] == d0["calls"] + 1 and r2["lastCall"] and r2["lastCall"].get("side") == "buy"
+        check("#5700 P0·#9741·#9755 [전송] 버튼으로 접수된 주문은 초안을 먼저 지우지 않고 같은 자리 임시 '접수중' 미체결 선으로 바꾼 뒤, /api/my_orders 실제 미체결 선으로 교체(중간 빈 화면 0프레임 · minItems >= 1)",
+              snd0 is not None and snd0["txt"] == "전송"
+              and r2["calls"] == d0["calls"] + 1 and r2["lastCall"] and r2["lastCall"].get("side") == "buy"
               and r2["lastCall"].get("mode") == "dry" and r2["draftGone"] and acc_p is not None
               and int(acc_p.get("price") or 0) == int(r2["lastCall"].get("price") or 0)
               and r2["minItems"] >= 1 and saw_temp,
@@ -12193,6 +12264,217 @@ def t27_period_click_tab_x_8973():
         except Exception: pass
 
 
+def t28_draft_safety_9741_9755():
+    """#9741·#9742·#9755·#9738 — 초안선 드래그 안전(주문 0건) · 점선/실선 · 더블클릭 전환/취소 후 복귀 · 동일 가격 중복 차단 · 푸터 정리."""
+    print("\n[28] #9741·#9742·#9755·#9738 초안선 드래그 안전 · 점선/실선 · 더블클릭 전환·복귀 · 중복 차단 · 푸터")
+    try:
+        import chart_order_lines as col
+        js = col.order_lines_js()
+        css = col.order_lines_css()
+        src = open(os.path.join(HERE, "web_dashboard.py"), encoding="utf-8").read()
+    except Exception as e:  # noqa: BLE001
+        check("#9741·#9755 정적 로드", False, f"{type(e).__name__}: {e}")
+        return
+    check("#9741·#9755 정적 — 초안 드래그 자동 발주 경로 제거 · [전송] 버튼/더블클릭(onLayerDblClick) 전환 · 실선 더블클릭 취소 성공 후 revertPendingToDraft 복귀 · 실패 시 실선 유지",
+          "submitQuickDraft" not in js and "dragOrderEnough" not in js and "ORDER_MOVE_TH" not in js
+          and 'class="col-send" data-act="submit"' in js and "function onLayerDblClick(ev){" in js
+          and 'el.addEventListener("dblclick", onLayerDblClick);' in js
+          and "function revertPendingToDraft(p){" in js and 'else if (act === "submit"){ submitDraft(id); }' in js
+          and "if (!r || r.ok === false) throw new Error" in js
+          and "취소 실패 — 실선(미체결) 유지:" in js
+          and "if (d){ submitDraft(id); return; }" in js
+          and "if (p) revertPendingToDraft(p);" in js, "")
+    check("#9742 정적 — 미발주 [초안] 선 = 점선(border-top dashed) · 발주/미체결(.col-pending) = 실선(solid) · 초안 라벨 [전송] 버튼 색 구분",
+          ".col-line{position:absolute;left:0;right:0;top:0;height:0;border-top:1px dashed rgba(212,144,156,.88);pointer-events:none}" in css
+          and ".col-item.col-pending .col-line{border-top-style:solid}" in css
+          and ".col-send{" in css and ".col-item.sell .col-send{" in css, "")
+    check("#9741 정적 — 동일 가격·동일 방향 초안선 중복 차단(findDuplicateDraft·restoreDrafts 중복 정리) · 반복 선택·빠른 클릭 재사용",
+          "function draftDupKey(code, side, price){" in js and "function findDuplicateDraft(code, side, price){" in js
+          and "const dup = findDuplicateDraft(code, s, px);" in js and "if (dup){" in js
+          and "if (seenDup[dupK]) return;" in js
+          and "const dupQ = findDuplicateDraft(code, kindSide(kind), target);" in js, "")
+    check("#9738 정적 — 하단 푸터 옛 문구 '모의투자 전용 · 로컬 우선 (외부 접속은 비밀번호 잠금)' 삭제 · '오늘 계획(plan)…' 긴 안내문 → '오늘 매매 계획 없음' · 장외 상태줄 '가상 연습 종료 · 장외'",
+          "모의투자 전용 · 로컬 우선" not in src and "오늘 계획(plan)" not in src
+          and 'notices.append("오늘 매매 계획 없음")' in src
+          and '종료 · 장외`' in src and "자동매매 종료 — 장외 — 실행 안 함" not in src, "")
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:  # noqa: BLE001
+        check("Playwright 사용 가능(#9741)", False, f"{type(e).__name__}: {e}")
+        return
+    try:
+        httpd, port, _wl = _start_server(ob_price=25600, with_bars=True, bar_base=25600)
+    except Exception as e:  # noqa: BLE001
+        check("로컬 대시보드 서버 기동(#9741)", False, f"{type(e).__name__}: {e}")
+        return
+    base = f"http://127.0.0.1:{port}"
+    p = None
+    b = None
+    try:
+        p = sync_playwright().start()
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={"width": 1440, "height": 1000}, locale="ko-KR")
+        errs = []
+        pg.on("pageerror", lambda e: errs.append("pageerror:" + str(e)))
+        pg.goto(base + "/", wait_until="domcontentloaded")
+        time.sleep(2.2)
+        pg.evaluate("ORD.code='005930'; ORD.type='limit'; $('ordCode').value='005930'; selectSymbol('005930');")
+        pg.wait_for_function("CH.data && CH.symbol==='005930' && CH.data.bars && CH.data.bars.length>0"
+                             " && OB.data && OB.code==='005930' && document.querySelectorAll('#obWrap .ob-row').length===20",
+                             timeout=20000)
+        time.sleep(0.8)
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode==='dry'", timeout=15000)
+        time.sleep(0.5)
+        pg.evaluate(r"""(() => {
+            window.__t28 = {orders: [], cancels: [], modifies: [], failCancel: false};
+            window.__t28oa = window.api;
+            window.api = async (u, o) => {
+              const s = String(u);
+              if (s.includes('/api/order_cancel')){
+                if (window.__t28.failCancel) throw new Error('취소 거부 테스트');
+                window.__t28.cancels.push(JSON.parse((o && o.body) || '{}'));
+              }
+              if (s.includes('/api/manual_order')) window.__t28.orders.push(JSON.parse((o && o.body) || '{}'));
+              if (s.includes('/api/order_modify')) window.__t28.modifies.push(JSON.parse((o && o.body) || '{}'));
+              return window.__t28oa(u, o);
+            };
+        })()""")
+        pg.select_option("#chartQuickSel_buy", value="-2.0")
+        time.sleep(0.45)
+        q1 = pg.evaluate(r"""(() => {
+            const ds = ChartOrderLines.drafts(); const d = ds[0];
+            const it = document.querySelector('#chartOrderLines .col-item.col-draft');
+            const cs = it ? getComputedStyle(it.querySelector('.col-line')) : null;
+            return {n: ds.length, id: d && d.id, price: d && d.price, style: cs && cs.borderTopStyle, lw: cs && cs.borderTopWidth,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    send: it ? it.querySelectorAll('.col-send').length : 0,
+                    sendTxt: it && it.querySelector('.col-send') ? it.querySelector('.col-send').innerText.trim() : ''};
+        })()""")
+        check("#9742·#9741 초안선 생성 — [초안] 매수 10주 · 25,100 라벨 · 선은 점선(dashed 1px) · 라벨 옆 명시적 [전송] 버튼 1개",
+              q1["n"] == 1 and q1["price"] == 25100 and q1["style"] == "dashed" and q1["lw"] == "1px"
+              and q1["tag"].startswith("[초안] 매수 10주 · 25,100") and q1["send"] == 1 and q1["sendTxt"] == "전송", str(q1)[:300])
+        pg.select_option("#chartQuickSel_buy", value="-2.0")
+        time.sleep(0.35)
+        dup = pg.evaluate(r"""(() => ({n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(d => d.id),
+            dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length, toast: $('toast').innerText}))()""")
+        check("#9741 동일 가격·동일 방향 중복 생성 차단 — 같은 매수 -2.0%(25,100)를 다시 골라도 라인 1개 유지 · 안내 토스트",
+              dup["n"] == 1 and dup["ids"] == [q1["id"]] and dup["dom"] == 1
+              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" in dup["toast"], str(dup)[:260])
+        # 1) 점선 초안 드래그 → 가격만 이동, 주문 0건
+        rect = pg.evaluate("""(id) => { const r = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", q1["id"])
+        pg.mouse.move(rect["x"], rect["y"])
+        time.sleep(0.25)
+        pg.mouse.down()
+        pg.mouse.move(rect["x"], rect["y"] - 22, steps=6)
+        time.sleep(0.15)
+        mid = pg.evaluate("(() => ({orders: window.__t28.orders.length, modifies: window.__t28.modifies.length, cancels: window.__t28.cancels.length}))()")
+        pg.mouse.up()
+        time.sleep(0.7)
+        dr = pg.evaluate(r"""(id) => {
+            const d = ChartOrderLines.drafts().find(x => x.id === id);
+            const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]');
+            const cs = it ? getComputedStyle(it.querySelector('.col-line')) : null;
+            return {orders: window.__t28.orders.length, modifies: window.__t28.modifies.length, cancels: window.__t28.cancels.length,
+                    exists: !!d, price: d ? d.price : null, n: ChartOrderLines.drafts().length,
+                    style: cs && cs.borderTopStyle, toast: $('toast').innerText};
+        }""", q1["id"])
+        check("#9741 긴급 — 점선 초안선 드래그·이동·놓기(pointerup) 중에도 /api/manual_order·order_modify·order_cancel 0건 · 가격만 변경 · 점선 유지",
+              mid["orders"] == 0 and dr["orders"] == 0 and dr["modifies"] == 0 and dr["cancels"] == 0
+              and dr["exists"] and dr["price"] != q1["price"] and dr["n"] == 1 and dr["style"] == "dashed", str(dr)[:320])
+        dragged_price = dr["price"]
+        # 2) 점선 → 실선: 라벨 박스 더블클릭으로만 실제 발주
+        rect2 = pg.evaluate("""(id) => { const r = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", q1["id"])
+        pg.mouse.dblclick(rect2["x"], rect2["y"])
+        time.sleep(1.4)
+        conv = pg.evaluate(r"""(id) => {
+            const d = ChartOrderLines.drafts().find(x => x.id === id);
+            const p = ChartOrderLines.pending()[0] || null;
+            const it = document.querySelector('#chartOrderLines .col-item.col-pending');
+            const cs = it ? getComputedStyle(it.querySelector('.col-line')) : null;
+            return {orders: window.__t28.orders.slice(), draftGone: !d, drafts: ChartOrderLines.drafts().length,
+                    pending: ChartOrderLines.pending().length, p: p ? {odno: p.odno, side: p.side, price: p.price, qty: p.qty} : null,
+                    style: cs && cs.borderTopStyle, lw: cs && cs.borderTopWidth,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    send: it ? it.querySelectorAll('.col-send').length : -1};
+        }""", q1["id"])
+        check("#9755·#9742 초안 라벨 더블클릭 → 실선(실주문) 전환 — /api/manual_order 정확히 1건(끌어둔 가격·10주·buy·dry) · 초안 사라지고 미체결 선(실선 solid 1px) 표시 · 미체결 선에는 [전송] 버튼 없음",
+              len(conv["orders"]) == 1 and conv["orders"][0].get("side") == "buy" and conv["orders"][0].get("qty") == 10
+              and conv["orders"][0].get("price") == dragged_price and conv["orders"][0].get("mode") == "dry"
+              and conv["draftGone"] and conv["drafts"] == 0 and conv["pending"] == 1 and conv["p"] and conv["p"]["price"] == dragged_price
+              and conv["style"] == "solid" and conv["lw"] == "1px" and conv["tag"].startswith("미체결 매수 10주 · ")
+              and conv["send"] == 0, str(conv)[:420])
+        # 3) 실선 → 점선 복귀: 주문 취소 실패 시 실선 유지 + 사유 표시(절대 점선으로 바꾸지 않음)
+        pend_id = (conv["p"] or {}).get("odno") or ""
+        pr = pg.evaluate("""(id) => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-tag'); if (!it) return null; const r = it.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", pend_id)
+        pg.evaluate("window.__t28.failCancel = true; true;")
+        if pr:
+            pg.mouse.dblclick(pr["x"], pr["y"])
+        time.sleep(0.9)
+        cf = pg.evaluate(r"""(id) => ({pending: ChartOrderLines.pending().length, drafts: ChartOrderLines.drafts().length,
+            still: !!document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"].col-pending'),
+            style: (() => { const it = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"]'); return it ? getComputedStyle(it.querySelector('.col-line')).borderTopStyle : ''; })(),
+            cancels: window.__t28.cancels.length, toast: $('toast').innerText, toastCls: $('toast').className})""", pend_id)
+        check("#9755 실선 더블클릭 → 증권사 주문 취소 실패 시 실선(미체결) 유지 + 사유 표시 · 점선으로 바꾸지 않음 · 초안 0개",
+              cf["pending"] == 1 and cf["drafts"] == 0 and cf["still"] and cf["style"] == "solid"
+              and "취소 실패" in cf["toast"] and "실선(미체결) 유지" in cf["toast"] and "취소 거부 테스트" in cf["toast"]
+              and "bad" in (cf["toastCls"] or ""), str(cf)[:340])
+        # 4) 실선 → 점선 복귀: 주문 취소 성공 확인 후에만 점선 초안선으로 복귀
+        pg.evaluate("window.__t28.failCancel = false; true;")
+        if pr:
+            pg.mouse.dblclick(pr["x"], pr["y"])
+        time.sleep(1.6)
+        rv = pg.evaluate(r"""(id) => { const d = ChartOrderLines.drafts()[0] || null;
+            const it = d ? document.querySelector('#chartOrderLines .col-item[data-id="' + d.id + '"]') : null;
+            const cs = it ? getComputedStyle(it.querySelector('.col-line')) : null;
+            return {cancels: window.__t28.cancels.slice(), pending: ChartOrderLines.pending().length, drafts: ChartOrderLines.drafts().length,
+                    d: d ? {side: d.side, price: d.price, qty: d.qty} : null, style: cs && cs.borderTopStyle,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    send: it ? it.querySelectorAll('.col-send').length : 0, toast: $('toast').innerText}; }""", pend_id)
+        check("#9755 실선 더블클릭 → 주문 취소 성공 확인 후 점선(초안) 복귀 — /api/order_cancel 1건(같은 주문번호) · 미체결 0 · 초안 1개(같은 가격·10주·점선 dashed) · [전송] 버튼 복귀",
+              len(rv["cancels"]) == 1 and rv["cancels"][0].get("odno") == pend_id and rv["pending"] == 0
+              and rv["drafts"] == 1 and rv["d"] and rv["d"]["price"] == dragged_price and rv["d"]["qty"] == 10
+              and rv["d"]["side"] == "buy" and rv["style"] == "dashed" and rv["tag"].startswith("[초안] 매수 10주 · ")
+              and rv["send"] == 1 and "초안선으로 되돌렸습니다" in rv["toast"], str(rv)[:420])
+        # 5) 선 본체(.col-hit) 더블클릭도 라벨 박스와 동일하게 전환
+        hitr = pg.evaluate(r"""() => { const it = document.querySelector('#chartOrderLines .col-item.col-draft'); if (!it) return null;
+            const r = it.querySelector('.col-hit').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""")
+        if hitr:
+            pg.mouse.dblclick(hitr["x"], hitr["y"])
+        time.sleep(1.4)
+        bodyc = pg.evaluate("(() => ({orders: window.__t28.orders.length, drafts: ChartOrderLines.drafts().length, pending: ChartOrderLines.pending().length, style: (() => { const it = document.querySelector('#chartOrderLines .col-item.col-pending'); return it ? getComputedStyle(it.querySelector('.col-line')).borderTopStyle : ''; })()}))()")
+        check("#9755 선 본체(.col-hit) 더블클릭도 동일 — 점선 초안 → /api/manual_order +1건(총 2건) · 실선 미체결 전환",
+              hitr is not None and bodyc["orders"] == 2 and bodyc["drafts"] == 0 and bodyc["pending"] == 1
+              and bodyc["style"] == "solid", str(bodyc)[:260])
+        # 6) #9738 하단 푸터 — 옛 문구 삭제 · 장외 상태줄 짧게
+        ft = pg.evaluate(r"""(() => {
+            const s = JSON.parse(JSON.stringify(state || {}));
+            s.bot = Object.assign({}, s.bot || {}, {running: false, running_modes: [], last_result: '장외 — 실행 안 함', last_exit_code: 0,
+                workers: {dry: {running: false, label: '가상 연습', last_result: '장외 — 실행 안 함', exit_reason: '장외 — 실행 안 함', last_exit_code: 0, last_stopped_ts: Date.now() / 1000}}});
+            renderBot(s);
+            const hint = (document.getElementById('ctrlHint') || {}).textContent || '';
+            const foot = document.querySelector('.statusbar .foot');
+            const sb = (document.getElementById('statusbar') || {}).innerText || '';
+            return {hint: hint, foot: !!foot, old: sb.includes('모의투자 전용') || sb.includes('오늘 계획(plan)') || sb.includes('로컬 우선')};
+        })()""")
+        check("#9738 하단 푸터 — 옛 문구 '모의투자 전용 · 로컬 우선' 삭제 · 장외 상태줄은 '가상 연습 종료 · 장외'로 짧게",
+              ft["hint"] == "가상 연습 종료 · 장외" and not ft["foot"] and not ft["old"], str(ft)[:240])
+        check("#9741·#9742·#9755 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+    except Exception as e:  # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        check("Playwright #9741·#9755 테스트 실행", False, f"{type(e).__name__}: {e}")
+    finally:
+        try:
+            if b: b.close()
+        except Exception: pass
+        try:
+            if p: p.stop()
+        except Exception: pass
+        try: httpd.shutdown(); httpd.server_close()
+        except Exception: pass
+
+
 def main():
     t1_static()
     t2_backend()
@@ -12225,6 +12507,7 @@ def main():
     t25_ui_polish_8941_8949()
     t26_header_nowrap_8958_8964_8972()
     t27_period_click_tab_x_8973()
+    t28_draft_safety_9741_9755()
     t21_p0_orderlines_5700()
     t22_orderlines_symbol_switch_ref_5781()
     t23_zero_holding_draft_cleanup_5922()

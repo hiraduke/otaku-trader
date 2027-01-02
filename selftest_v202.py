@@ -281,8 +281,8 @@ def run_checks(pg):
                 text: n ? n.innerText : ''};
     })()""")
     check("일반 안내문이 페이지 맨 아래 상태바로 이동", st["exists"] and st["child"] and not st["inTop"], str(st)[:120])
-    check("하단 상태바에 일반 안내가 조용히 표시(경고 배너 아님)",
-          any(k in (st["text"] or "") for k in ("기록이 아직 없습니다", "계획(plan)이 비어")), st["text"][:80])
+    check("하단 상태바에 일반 안내가 조용히 표시(경고 배너 아님) — #9738 다이어트 문구 '오늘 매매 계획 없음'",
+          any(k in (st["text"] or "") for k in ("기록이 아직 없습니다", "오늘 매매 계획 없음")), st["text"][:80])
 
     # ---------------- 3. 체결음 토글 ----------------
     print("\n[3] 체결 알림음 ON/OFF")

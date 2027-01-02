@@ -15362,7 +15362,7 @@ def t_dry_open_queue_3965():
               'const SL_GUARD_MSG = "손절 조건 감시는 준비 중입니다 — 즉시 매도되지 않았습니다";' in col_src
               and "function isSlPlan(d){ return !!d && kindNorm(d.kind, d.side) === \"sl\"; }" in col_src
               and "if (blockSlOrder(d)) return;" in col_src
-              and col_src.count("blockSlOrder(d)") == 3
+              and col_src.count("blockSlOrder(d)") == 2
               and "function blockSlOrder(d){" in col_src and "if (!isSlPlan(d)) return false;" in col_src, "")
     except Exception as e:  # noqa: BLE001
         check("#3965 화면·트리거 정적 확인", False, str(e)[:120])
@@ -15577,8 +15577,8 @@ def t_dry_sell_avail_4248_4251():
               and "const a = sellAvail(chCode());" in col_src
               and "Math.floor(a.avail * pct / 100)" in col_src
               and "Math.floor(a.avail * p / 100)" in col_src
-              and col_src.count("const cq = sellClampQty(code, qty);") == 3
-              and col_src.count("toast(sellNoAvailTxt(cq), true);") == 3
+              and col_src.count("const cq = sellClampQty(code, qty);") == 2
+              and col_src.count("toast(sellNoAvailTxt(cq), true);") == 2
               and "def _dry_sell_available(db_file, code, exclude_odno=\"\"):" in dash_src
               and "def _dry_sell_no_avail_msg(held, reserved):" in dash_src
               and "def _dry_sell_clamp_msg(held, reserved, avail, requested):" in dash_src
@@ -15668,8 +15668,8 @@ def t_pr108_followup_3828_ui():
               str(by))
         check("#3828 평가가 폴백 배지 — 계좌 잔고 카드: 가상 주식평가에만 폴백 기준 배지(종가 기준 · 평단 기준) · 정상 현재가만 있으면 배지 없음",
               r["acctFb"] == ["종가 기준 · 평단 기준"] and r["acctNormal"] == 0, str(r["acctFb"])[:120])
-        check("#3828 장외 가드 상태줄 — 하단 상태줄에 '장외 — 실행 안 함' 표시(가상 연습 자동매매 종료 — 장외 — 실행 안 함)",
-              "장외 — 실행 안 함" in (r["hint"] or "") and "가상 연습" in (r["hint"] or ""), str(r["hint"])[:120])
+        check("#3828·#9738 장외 가드 상태줄 — 하단 상태줄에 짧게 '가상 연습 종료 · 장외' 표시(옛 긴 문구 제거)",
+              (r["hint"] or "") == "가상 연습 종료 · 장외", str(r["hint"])[:120])
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
