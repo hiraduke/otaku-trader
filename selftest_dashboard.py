@@ -5276,20 +5276,30 @@ def t_pr9592_결제구분():
     chart_src = open(os.path.join(HERE, "chart_order_lines.py"), encoding="utf-8").read()
     kis_src = open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read()
     # ---- 정적: UI 컨트롤·경고 배너·동의 체크박스·배지·모의 미지원 안내 ----
-    check("#9592 정적 UI — 빠른주문 결제구분 select(#chartQuickFund · 현금/신용/미수 · 기본 현금) + 호가패널 #ordFund"
-          " + 경고 배너(#chartFundWarn · #fundWarnBadge · #fundAckChk 동의 체크박스) + 모의투자 미지원 안내",
+    check("#9592·#9725 정적 UI — 빠른주문 결제구분 select(#chartQuickFund · 현금/신용/미수 · 기본 현금) + 호가패널 #ordFund"
+          " + 경고 배너(#chartFundWarn · #fundWarnBadge · #fundAckChk 동의 체크박스) — '모의투자 미지원' 문구·안내 0건(#9725 삭제)",
           'id="chartQuickFund"' in chart_src and '<option value="cash">현금</option><option value="credit">신용</option><option value="margin">미수</option>' in chart_src
           and 'warn.id = "chartFundWarn"' in chart_src and 'id="fundAckChk"' in chart_src
-          and 'id="fundWarnBadge"' in chart_src and '모의투자 미지원' in chart_src
+          and 'id="fundWarnBadge"' in chart_src
+          and '모의투자 미지원' not in chart_src and '모의투자 미지원' not in src
+          and 'quickFundNote' not in chart_src and 'quickFundNote' not in src and 'colq-fund-note' not in chart_src
           and 'id="ordFund"' in src and 'data-fund="cash"' in src and 'data-fund="credit"' in src
           and 'data-fund="margin"' in src and 'id="ordFundNote"' in src)
-    check("#9592 정적 JS — 결제구분 기본 현금 · 모의(live) 차단 가드 · 동의 미체크 차단 · 실전 [신용]/[미수] 최종 확인 모달 배지",
+    check("#9725 정적 CSS — #chartQuickFund(.colq-fund) 내용 길이에 맞춘 최소 폭(50px 고정) · 가운데 정렬(text-align:center;text-align-last:center · option text-align:center) · 익절/손절 .colq-sel 패턴과 동일 · #ordFund button 가운데 정렬",
+          '.colq-fund{flex:0 0 auto;width:50px;min-width:50px;max-width:50px;' in chart_src
+          and '.colq-fund option{background:#12161b;color:#e6ebf2;font-size:12px;text-align:center}' in chart_src
+          and '.colq-sel{flex:0 0 auto;height:26px;padding:0 3px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#ffd2d8;font-size:12px;min-width:84px;cursor:pointer;text-align:center;text-align-last:center}' in chart_src
+          and chart_src.split('.colq-fund{', 1)[1].split('}', 1)[0].endswith('text-align:center;text-align-last:center')
+          and '#ordFund button{text-align:center}' in src)
+    check("#9592 정적 JS — 결제구분 기본 현금 · 모의(live) 차단 가드 · 동의 미체크 차단 · 실전 [신용]/[미수] 최종 확인 모달 배지(#9725: 모의 옵션 라벨은 현금/신용/미수 그대로 · disabled 유지)",
           'const ORD = {side:"buy", type:"market", code:"", fundType:"cash", fundAck:false};' in src
           and 'function fundOrderGuard(' in src and 'function fundRealFinalConfirm(' in src
           and 'function syncFundUi(' in src and 'function setFundType(' in src
           and '"[신용]"' in src and '"[미수]"' in src
           and "모의투자는 신용·미수 주문을 지원하지 않습니다." in src
           and "신용·미수 주문은 경고 확인 동의(체크)를 해야 전송할 수 있습니다." in src
+          and 'o.disabled = live;' in src and '(모의투자 미지원)' not in src
+          and 'o.textContent = (FUND_LABELS[o.value] || o.value);' in src
           and 'payload.fund_type = fg.fund_type; payload.fund_ack = true;' in src
           and 'payload.fund_type = fg.fund_type; payload.fund_ack = true;' in chart_src
           and 'fundRealFinalConfirm(m, fg.fund_type' in chart_src)
@@ -5329,7 +5339,7 @@ def t_pr9592_결제구분():
     for ft in ("credit", "margin"):
         st, r, _ = post("/api/manual_order", {"mode": "live", "code": CODE, "side": "buy", "qty": 1,
                                               "confirm": "LIVE", "fund_type": ft, "fund_ack": True})
-        check(f"#9592 모의투자 {ft} 주문은 백엔드 400 거절(모의투자 미지원)",
+        check(f"#9592 모의투자 {ft} 주문은 백엔드 400 거절(모의투자 차단 유지 · 문구 삭제 후에도 서버 가드 그대로)",
               st == 400 and "모의투자는 신용·미수 주문을 지원하지 않습니다" in (r.get("error") or ""),
               f"{st} {str(r.get('error'))[:100]}")
     stt1, mock1, _ = http_url(MOCK_BASE + "/__mock/state")

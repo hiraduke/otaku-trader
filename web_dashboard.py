@@ -11132,6 +11132,8 @@ input::placeholder{color:#4f596a}
 .seg button.on.buy{background:var(--up);color:#fff}
 .seg button.on.sell{background:var(--down);color:#fff}
 .seg button.on.mk{background:#33415a;color:#fff}
+/* #9725 결제구분(현금/신용/미수) 버튼·드롭다운 글자 가운데 정렬 */
+#ordFund button{text-align:center}
 .calc{grid-column:span 4;background:#0f1318;border:1px solid var(--line);border-radius:3px;padding:2px 6px;font-size:10px;color:var(--muted);display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
 .calc b{color:var(--text);font-weight:500}
 .hold-chip{display:inline-flex;align-items:center;margin-left:3px;padding:0 5px;border-radius:3px;background:none;
@@ -19230,7 +19232,7 @@ function setFundType(ft){
 function syncFundUi(){
   try {
     const m = String((typeof mode !== "undefined" && mode) || "dry").toLowerCase();
-    const live = (m === "live");                 /* 모의(live)에서는 신용·미수 비활성화 + 모의투자 미지원 */
+    const live = (m === "live");                 /* 모의(live)에서는 신용·미수 비활성화(#9725: 화면 문구 없이 비활성으로만 표시) */
     if (live && ORD.fundType !== "cash"){ ORD.fundType = "cash"; ORD.fundAck = false; }
     if (FUND_TYPES.indexOf(ORD.fundType) < 0) ORD.fundType = "cash";
     const ft = ORD.fundType;
@@ -19240,23 +19242,22 @@ function syncFundUi(){
       [...sel.options].forEach(o => {
         if (o.value === "cash") { o.disabled = false; return; }
         o.disabled = live;
-        o.textContent = (FUND_LABELS[o.value] || o.value) + (live ? " (모의투자 미지원)" : "");
+        o.textContent = (FUND_LABELS[o.value] || o.value);
       });
       if (sel.value !== ft) sel.value = ft;
       const w = $("chartQuickFundWrap"); if (w) w.classList.toggle("fund-warn", warn);
-      const note = $("quickFundNote"); if (note) note.style.display = live ? "" : "none";
       sel.title = live
-        ? "결제구분 — 모의투자 미지원 (현금만 선택 가능)"
+        ? "결제구분 — 현금만 선택 가능"
         : (warn ? (fundBadge(ft) + " " + FUND_WARN_TEXT[ft]) : "결제구분 — 현금(기본) / 신용 / 미수 · 신용·미수는 경고 확인 동의가 필요합니다");
     }
     document.querySelectorAll("#ordFund button").forEach(b => {
       const f = b.dataset.fund;
       b.classList.toggle("on", f === ft);
       b.disabled = live && f !== "cash";
-      b.title = (live && f !== "cash") ? "모의투자 미지원" : (f === "credit" ? "신용 주문 — 반대매매·이자·담보비율·원금 초과 손실 주의" : (f === "margin" ? "미수 주문 — 연체료·미수동결·반대매매 주의" : "현금 주문(기본값)"));
+      b.title = (live && f !== "cash") ? "현금만 선택 가능" : (f === "credit" ? "신용 주문 — 반대매매·이자·담보비율·원금 초과 손실 주의" : (f === "margin" ? "미수 주문 — 연체료·미수동결·반대매매 주의" : "현금 주문(기본값)"));
     });
     const ordNote = $("ordFundNote");
-    if (ordNote) ordNote.textContent = live ? "모의투자 미지원 — 현금만 선택 가능" : (warn ? (fundBadge(ft) + " 주의 문구 확인 필요") : "기본값 현금");
+    if (ordNote) ordNote.textContent = live ? "현금만 선택 가능" : (warn ? (fundBadge(ft) + " 주의 문구 확인 필요") : "기본값 현금");
     const wb = $("chartFundWarn");
     if (wb){
       wb.style.display = warn ? "" : "none";
