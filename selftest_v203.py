@@ -1098,7 +1098,7 @@ def t_ui():
         top_text = pg.evaluate("document.querySelector('.topbar').innerText")
         check("상단에 DRY-RUN·LIVE-PAPER 영문 표기 없음", not any(k in top_text for k in ("DRY-RUN", "LIVE-PAPER", "LIVE-REAL")))
         foot = pg.evaluate("document.getElementById('statusbar').innerText")
-        check("하단 안내문 한글 갱신", "비밀번호 잠금" in foot, foot[-60:])
+        check("하단 안내문 한글 갱신 — #9738 옛 푸터('모의투자 전용 · 로컬 우선 · 비밀번호 잠금') 삭제", "기록이 아직 없습니다" in foot and "모의투자 전용" not in foot and "비밀번호 잠금" not in foot, foot[-80:])
 
         # 2) 메인 차트 X/Y축 드래그 · 더블클릭
         pg.evaluate("showPage('main')")

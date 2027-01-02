@@ -6699,7 +6699,7 @@ def build_state(cfg, mode, local_direct=False, role=None):
     if not os.path.exists(db_file):
         notices.append(f"{meta['label']} 기록이 아직 없습니다 — 이 모드로 자동매매를 한 번도 돌리지 않았습니다.")
     elif not plan_rows:
-        notices.append("오늘 계획(plan)이 비어 있습니다 — 자동매매를 시작하면 관심종목 일봉을 받아 후보를 계산합니다.")
+        notices.append("오늘 매매 계획 없음")
 
     bot = cfg["runner"].status()
     # #919: 워커가 방금 종료되었으면(주말/휴장일 · 키 미등록 · 오류) 그 이유를 상태바 안내에 명확히 남긴다
@@ -15017,7 +15017,6 @@ __FOUR_SLOT_UI_BODY__
   <div id="notices" class="notices"></div>
   <span class="sbhint" id="ctrlHint"></span>
   <span class="grow"></span>
-  <span class="foot">모의투자 전용 · 로컬 우선 (외부 접속은 비밀번호 잠금)</span>
 </footer>
 
 <div class="mask tabset-mask" id="tabSettingsMask" aria-hidden="true">
@@ -19167,7 +19166,7 @@ function renderBot(s){
   /* #3828: 장외 가드로 정상 종료된 가상 연습은 다시 시작하기 전까지 상태줄에 '장외 — 실행 안 함'을 남긴다 */
   try{
     const _ohW = Object.keys(ws).map(m => ws[m]).find(w => w && !w.running && w.exit_reason === "장외 — 실행 안 함");
-    if (_ohW && !b.running) $("ctrlHint").textContent = `${_ohW.label || "자동매매"} 자동매매 종료 — 장외 — 실행 안 함`.slice(0,160);
+    if (_ohW && !b.running) $("ctrlHint").textContent = `${_ohW.label || "자동매매"} 종료 · 장외`.slice(0,160);
   }catch(e){}
   /* #2358·#2366: [중지]·[서버 종료] 직후 한 줄 종료 상태를 잠시 고정 표시 — 종료 중 → 모두 종료됨 */
   try{
