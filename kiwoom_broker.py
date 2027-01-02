@@ -870,6 +870,151 @@ class KiwoomBrokerAdapter(BrokerAdapter):
         return out
 
 
+class KiwoomKisFacade:
+    """KiwoomBrokerAdapter 을 기존 KIS 호출부(`KisApi` 메서드 이름)에 맞춰 감싸는 라우팅 파사드(#9777).
+
+    대시보드 `MarketData.api()`/`quote_api()` 와 주문 경로는 `KisApi` 의 메서드 이름(price·daily·
+    order_cash·cancel_order·balance …)을 그대로 부른다. 활성 계좌가 키움증권이면 이 파사드를 돌려줘
+    모든 지원 경로가 `KiwoomBrokerAdapter` 로 처리되게 한다.
+
+    - 한투(`KisApi`, `/oauth2/tokenP`·`/oauth2/Approval`)로 절대 fallback 하지 않는다.
+    - 키움 어댑터가 아직 지원하지 않는 경로(수급·지수·VI·주문가능금액·체결내역·실시간 WS 등)는
+      `BrokerNotSupportedError`(한국어 안내)를 즉시 던져 무한 재시도를 끊는다.
+    - `broker == "kis"` 인 기존 경로는 이 파사드를 쓰지 않아 100% 그대로다.
+    """
+
+    broker_id = "kiwoom"
+
+    def __init__(self, adapter):
+        if adapter is None or not hasattr(adapter, "get_quote"):
+            raise ValueError("KiwoomKisFacade 에는 KiwoomBrokerAdapter 인스턴스가 필요합니다.")
+        self._adapter = adapter
+
+    @property
+    def adapter(self):
+        return self._adapter
+
+    @property
+    def client(self):
+        return getattr(self._adapter, "client", None)
+
+    @property
+    def mode(self) -> str:
+        fn = getattr(self._adapter, "_client_mode", None)
+        if callable(fn):
+            try:
+                return str(fn())
+            except Exception:
+                pass
+        return str(getattr(self.client, "mode", "paper") or "paper")
+
+    @property
+    def base(self) -> str:
+        return str(getattr(self.client, "base", "") or "")
+
+    @property
+    def cano(self) -> str:
+        return str(getattr(self.client, "account", "") or "")
+
+    prdt = ""
+
+    @property
+    def call_count(self) -> int:
+        return int(getattr(self.client, "call_count", 0) or 0)
+
+    @staticmethod
+    def _unsupported(label: str) -> BrokerNotSupportedError:
+        return BrokerNotSupportedError(
+            f"키움증권 어댑터는 {label} 기능을 아직 지원하지 않습니다 — 한투 API로 대체 호출하지 않습니다.",
+            broker_id="kiwoom")
+
+    # ---- 인증 --------------------------------------------------------
+    def issue_token(self, force: bool = False) -> str:
+        return self._adapter.issue_token(force=force)
+
+    def invalidate_token(self) -> None:
+        return self._adapter.invalidate_token()
+
+    def revoke_token(self) -> bool:
+        return self._adapter.revoke_token()
+
+    # ---- 시세 --------------------------------------------------------
+    def price(self, code: str) -> dict:
+        return self._adapter.get_quote(code)
+
+    def daily(self, code: str, days: int = 140, end=None) -> list:
+        return self._adapter.get_bars(code, days=days, end=end)
+
+    def minute(self, code: str, hour: str = "", max_rows: int = 400) -> list:
+        """1분봉 — KisApi.minute 계약에 맞춰 date 를 YYYYMMDDHHMM(12자리)으로 자른다(키움은 초까지 14자리)."""
+        rows = self._adapter.get_minute_bars(code, hour=hour, max_rows=max_rows) or []
+        out = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            d = str(r.get("date") or "")
+            if len(d) >= 14 and d[:14].isdigit():
+                d = d[:12]
+            item = dict(r)
+            item["date"] = d
+            out.append(item)
+        return out
+
+    def orderbook(self, code: str) -> dict:
+        return self._adapter.get_orderbook(code)
+
+    # ---- 계좌 --------------------------------------------------------
+    def balance(self, max_pages: int = 3) -> dict:
+        return self._adapter.get_balance(max_pages)
+
+    def psbl_order(self, code: str, price: int = 0, dvsn: str = "01") -> dict:
+        raise self._unsupported("주문가능금액(psbl_order) 조회")
+
+    # ---- 주문 --------------------------------------------------------
+    def order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str = "00",
+                   exchange: str = "KRX", fund_type: str = "cash",
+                   credit_type: str | None = None, loan_dt: str | None = None) -> dict:
+        return self._adapter.place_order(side, code, qty, price, dvsn, exchange=exchange,
+                                         fund_type=fund_type, credit_type=credit_type,
+                                         loan_dt=loan_dt)
+
+    def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "",
+                     exchange: str = "KRX") -> dict:
+        return self._adapter.cancel_order(code, odno, qty, ord_orgno, exchange=exchange)
+
+    def modify_order(self, code: str, odno: str, qty: int, price: int, ord_orgno: str = "",
+                     exchange: str = "KRX") -> dict:
+        return self._adapter.modify_order(code, odno, qty, price, ord_orgno, exchange=exchange)
+
+    def daily_fills(self, start_date: str, end_date: str, code: str = "",
+                    exchange: str = "KRX") -> list:
+        raise self._unsupported("체결내역(daily_fills) 조회")
+
+    def list_open_orders(self, start_date: str, end_date: str, code: str = "",
+                         exchange: str = "KRX") -> list:
+        return self._adapter.list_open_orders(start_date, end_date, code, exchange=exchange)
+
+    # ---- 미지원 경로(한투 fallback 금지) -------------------------------
+    def investor(self, code: str, days: int = 20) -> list:
+        raise self._unsupported("수급(investor) 조회")
+
+    def vi_status(self, date_yyyymmdd=None, market: str = "0", rank: str = "0", div: str = "0"):
+        raise self._unsupported("VI 현황(vi_status) 조회")
+
+    def index_daily(self, market: str, days: int = 40) -> list:
+        raise self._unsupported("업종지수 일봉(index_daily) 조회")
+
+    def index_price(self, market: str) -> dict:
+        raise self._unsupported("업종지수 현재가(index_price) 조회")
+
+    # ---- 한투 전용 저수준 경로 차단 -----------------------------------
+    def _headers(self, tr_id: str) -> dict:
+        raise self._unsupported("한투 전용 HTTP 헤더(_headers)")
+
+    def _http(self, *args, **kwargs):
+        raise self._unsupported("한투 전용 HTTP 호출(_http)")
+
+
 __all__ = [
     "KIWOOM_REAL_BASE",
     "KIWOOM_MOCK_BASE",
@@ -877,4 +1022,5 @@ __all__ = [
     "KIWOOM_CAPABILITIES",
     "KiwoomRestClient",
     "KiwoomBrokerAdapter",
+    "KiwoomKisFacade",
 ]

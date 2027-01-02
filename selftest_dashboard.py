@@ -5421,6 +5421,328 @@ def t_pr9592_결제구분():
           f"{st} {str(r.get('error') or r.get('message'))[:120]}")
 
 
+def t_pr9777_kiwoom_routing(run_dir):
+    """#9777 — 활성 계좌 broker='kiwoom' 라우팅 · 한투 /oauth2/tokenP 발송 0건 · 미지원 안내 · broker='kis' 호환."""
+    import tempfile
+    import types
+    print("\n[34] #9777 — P0 키움 활성계좌 한투 라우팅 차단 · KiwoomBrokerAdapter 연결")
+    sys.path.insert(0, HERE)
+    import kis_bot as kb
+    import web_dashboard as wd
+    import broker_adapter as ba
+    import kiwoom_broker as kwb
+
+    _saved_kf = os.environ.get("KIS_KEYS_FILE")
+    td = tempfile.mkdtemp(prefix="pr9777_keys_")
+    dd = tempfile.mkdtemp(prefix="pr9777_data_")
+    dd2 = tempfile.mkdtemp(prefix="pr9777_kisdata_")
+    td2 = tempfile.mkdtemp(prefix="pr9777_legacy_")
+    orig_kisapi = kb.KisApi
+    orig_maker = wd._make_kiwoom_adapter
+    orig_issue = getattr(wd.ws_client, "issue_approval_key", None) if wd.ws_client is not None else None
+    orig_ws_issue = getattr(getattr(kb, "ws_client", None), "issue_approval_key", None)
+    trap = {"kisapi_init": 0, "approval": 0, "bot_approval": 0}
+    made = []
+
+    class _TrapKisApi(orig_kisapi):
+        """키움 계좌 경로에서 한투 KisApi 가 만들어지면 즉시 실패(한투 /oauth2/tokenP 로 갈 수 없음)."""
+
+        def __init__(self, *a, **k):
+            trap["kisapi_init"] += 1
+            raise AssertionError("#9777 한투 KisApi 생성 금지 — 키움 계좌")
+
+    class _FakeClient:
+        def __init__(self, appkey, secretkey, account, mode):
+            self.appkey, self.secretkey, self.account, self.mode = appkey, secretkey, account, mode
+            self.base = ("https://api.kiwoom.com" if mode == "real" else "https://mockapi.kiwoom.com")
+            self.call_count = 0
+
+    class _FakeKwAdapter:
+        """KiwoomBrokerAdapter 계약을 흔내는 mock — 네트워크 없음."""
+
+        def __init__(self, appkey, secretkey, account, mode, timeout=12.0):
+            self.client = _FakeClient(appkey, secretkey, account, mode)
+            self.mode = mode
+            self.timeout = timeout
+            self.calls = []
+
+        def _client_mode(self):
+            return self.mode
+
+        def issue_token(self, force=False):
+            self.calls.append(("issue_token", force))
+            return "TOK"
+
+        def invalidate_token(self):
+            self.calls.append(("invalidate_token",))
+
+        def revoke_token(self):
+            return True
+
+        def get_quote(self, code, exchange="KRX"):
+            self.calls.append(("get_quote", code))
+            return {"code": code, "name": "삼성전자", "price": 71200, "open": 71000, "high": 71500,
+                    "low": 70900, "prev_close": 70000, "volume": 1000, "trade_value": 71200000,
+                    "change_pct": 1.71}
+
+        def get_bars(self, code, days=140, end=None, exchange="KRX"):
+            self.calls.append(("get_bars", code))
+            return [{"date": "20261230", "o": 70000, "h": 71200, "l": 69800, "c": 71200,
+                     "v": 1000, "t": 71200000}]
+
+        def get_minute_bars(self, code, hour="", max_rows=400, exchange="KRX"):
+            self.calls.append(("get_minute_bars", code))
+            return [{"date": "20261230103000", "o": 71100, "h": 71200, "l": 71000, "c": 71200, "v": 10}]
+
+        def get_orderbook(self, code, exchange="KRX"):
+            self.calls.append(("get_orderbook", code))
+            return {"code": code, "time": "10:30:00", "price": 71200, "prev_close": 70000,
+                    "change_pct": 1.71, "asks": [{"level": 1, "price": 71200, "qty": 5}],
+                    "bids": [{"level": 1, "price": 71100, "qty": 6}], "total_ask": 5, "total_bid": 6,
+                    "source": "kiwoom"}
+
+        def get_balance(self, max_pages=3):
+            self.calls.append(("get_balance", max_pages))
+            return {"holdings": [{"code": "005930", "name": "삼성전자", "qty": 2,
+                                  "avg_price": 70000.0, "price": 71200.0}],
+                    "cash": 1234567, "stock_value": 142400, "total_value": 1376967,
+                    "pnl_amount": 2400, "orderable_cash": 1000000}
+
+        def place_order(self, side, code, qty, price, dvsn="00", exchange="KRX",
+                        fund_type="cash", credit_type=None, loan_dt=None):
+            self.calls.append(("place_order", side, code, qty, price, dvsn, exchange, fund_type))
+            return {"ok": True, "http": 200, "msg_cd": "0", "msg1": "정상", "odno": "000123",
+                    "tr_id": ("kt10000" if side == "buy" else "kt10001"), "ord_orgno": ""}
+
+        def cancel_order(self, code, odno, qty=0, ord_orgno="", exchange="KRX"):
+            self.calls.append(("cancel_order", code, odno, qty))
+            return {"ok": True, "http": 200, "msg_cd": "0", "msg1": "취소 접수", "odno": odno,
+                    "tr_id": "kt10003", "ord_orgno": ""}
+
+        def modify_order(self, code, odno, qty, price, ord_orgno="", exchange="KRX"):
+            self.calls.append(("modify_order", code, odno, qty, price))
+            return {"ok": True, "http": 200, "msg_cd": "0", "msg1": "정정 접수", "odno": "000124",
+                    "tr_id": "kt10002", "ord_orgno": ""}
+
+        def list_open_orders(self, start_date, end_date, code="", exchange="KRX"):
+            self.calls.append(("list_open_orders", code))
+            return []
+
+    def _fake_factory(appkey, secretkey, account, mode, timeout=12.0):
+        ad = _FakeKwAdapter(appkey, secretkey, account, mode, timeout=timeout)
+        made.append(ad)
+        return ad
+
+    try:
+        keys_path = os.path.join(td, ".kis_keys.json")
+        os.environ["KIS_KEYS_FILE"] = keys_path
+        _, p1, _ = kb.save_account("paper", {"label": "한투 모의", "broker": "kis",
+                                             "app_key": "KIS-PAPER-KEY-1111", "app_secret": "KIS-PAPER-SEC-2222",
+                                             "account": "50123456-01"}, base_dir=td)
+        _, p2, _ = kb.save_account("paper", {"label": "키움 모의 3779", "broker": "kiwoom",
+                                             "app_key": "KW-PAPER-KEY-3779", "app_secret": "KW-PAPER-SEC-3779",
+                                             "account": "3779-01"}, base_dir=td)
+        _, r1, _ = kb.save_account("real", {"label": "한투 실전", "broker": "kis",
+                                            "app_key": "KIS-REAL-KEY-3333", "app_secret": "KIS-REAL-SEC-4444",
+                                            "account": "50123456-01"}, base_dir=td)
+        _, r2, _ = kb.save_account("real", {"label": "키움 실전 8046", "broker": "kiwoom",
+                                            "app_key": "KW-REAL-KEY-8046", "app_secret": "KW-REAL-SEC-8046",
+                                            "account": "8046-01"}, base_dir=td)
+        kb.select_account("paper", p2["id"], base_dir=td)
+        kb.select_account("real", r2["id"], base_dir=td)
+
+        with open(os.path.join(td2, ".kis_keys.json"), "w", encoding="utf-8") as f:
+            json.dump({"paper": {"app_key": "LEG-KEY", "app_secret": "LEG-SEC", "account": "11112222-01"}}, f)
+        os.environ.pop("KIS_KEYS_FILE", None)
+        legacy_broker = kb.account_broker("paper", base_dir=td2)
+        os.environ["KIS_KEYS_FILE"] = keys_path
+        check("#9777 account_broker — 활성 paper/real=kiwoom · 지정 계좌(한투)=kis · broker 필드 없는 레거시=kis",
+              kb.account_broker("paper") == "kiwoom" and kb.account_broker("real") == "kiwoom"
+              and kb.account_broker("paper", account_id=p1["id"]) == "kis"
+              and kb.account_broker("real", account_id=r1["id"]) == "kis"
+              and legacy_broker == "kis",
+              f"paper={kb.account_broker('paper')} real={kb.account_broker('real')} legacy={legacy_broker}")
+        cred = kb.credentials("real")
+        check("#9777 credentials() 기존 동작 유지 — 활성 키움 계좌 원문 그대로 반환(시그니처·값 변경 없음)",
+              cred == ("KW-REAL-KEY-8046", "KW-REAL-SEC-8046", "8046-01"), str(cred))
+
+        # ---- kis_bot.ensure_api — 키움 계좌면 KisApi 를 만들지 않고 KiwoomKisFacade 로 라우팅 ----
+        kb.KisApi = _TrapKisApi
+        bot = object.__new__(kb.Bot)
+        bot.api = None
+        bot.mode = "REAL"
+        bot.args = types.SimpleNamespace(auth=None, mock_base=None, no_ws=False)
+        bot.cfg = {"rate_limit_seconds": 0.75}
+        bot.log = lambda m: None
+        bot_api = bot.ensure_api()
+        check("#9777 kis_bot.ensure_api(broker=kiwoom) — KisApi 생성 0건 · KiwoomKisFacade 반환 · 실전 키움 키로 real 모드",
+              trap["kisapi_init"] == 0 and isinstance(bot_api, kwb.KiwoomKisFacade)
+              and bot_api.broker_id == "kiwoom" and bot_api.mode == "real"
+              and bot_api.adapter.client.appkey == "KW-REAL-KEY-8046",
+              f"trap={trap['kisapi_init']} type={type(bot_api).__name__}")
+        if getattr(kb, "ws_client", None) is not None:
+            def _bot_issue(*a, **k):
+                trap["bot_approval"] += 1
+                return "APPROVAL"
+            kb.ws_client.issue_approval_key = _bot_issue
+            bot.ws_state = {"connected": False, "error": ""}
+            bot._hub_tried_at = 0.0
+            bot._shared_thread = None
+            bot.ws_feed = None
+            bot._start_ws()
+            kb.ws_client.issue_approval_key = orig_ws_issue
+            check("#9777 kis_bot._start_ws(broker=kiwoom) — 한투 승인키(/oauth2/Approval) 요청 0건 · 키움 미지원 안내",
+                  trap["bot_approval"] == 0 and "키움" in str(bot.ws_state.get("error")),
+                  f"approval={trap['bot_approval']} err={bot.ws_state.get('error')}")
+
+        # ---- 대시보드 라우팅(mock 키움 어댑터) ----
+        wd._make_kiwoom_adapter = _fake_factory
+        market = wd.MarketData(dd)
+        market.settings_getter = lambda: {"quote_source": "auto"}
+        api_p = market.api("paper")
+        api_r = market.api("real")
+        paper_ad = next((a for a in made if a.mode == "paper"), None)
+        real_ad = next((a for a in made if a.mode == "real"), None)
+        check("#9777 api() — 활성 키움 계좌 paper/real 모두 KiwoomKisFacade 로 라우팅(키움 앱키·모드 전달) · KisApi 생성 0건",
+              isinstance(api_p, kwb.KiwoomKisFacade) and isinstance(api_r, kwb.KiwoomKisFacade)
+              and api_p._broker_id == "kiwoom" and api_r._broker_id == "kiwoom"
+              and paper_ad is not None and paper_ad.client.appkey == "KW-PAPER-KEY-3779"
+              and real_ad is not None and real_ad.client.appkey == "KW-REAL-KEY-8046"
+              and real_ad.mode == "real" and trap["kisapi_init"] == 0,
+              f"made={[(a.mode, a.client.appkey) for a in made]} trap={trap['kisapi_init']}")
+
+        q = market.price("005930", max_age=0, kind="paper")
+        qr = market.price("005930", max_age=0, kind="real")
+        qp = market.quote_api()
+        ob = market.orderbook("005930", mode="live")
+        bal = market.refresh_balance(mode="real")
+        check("#9777 시세·호가·잔고 — price/quote_api/orderbook/refresh_balance 가 KiwoomBrokerAdapter 로 처리",
+              q.get("price") == 71200 and qr.get("price") == 71200
+              and qp is api_r
+              and ob.get("ok") is True and ob.get("source") == "kiwoom"
+              and "키움" in str(ob.get("source_label"))
+              and bal.get("ok") is True and bal.get("cash") == 1234567
+              and ("get_quote", "005930") in paper_ad.calls
+              and ("get_orderbook", "005930") in paper_ad.calls
+              and any(c[0] == "get_balance" for c in real_ad.calls),
+              f"q={q.get('price')} quote_api_is_real={qp is api_r} ob_src={ob.get('source')} bal={bal.get('cash')}")
+
+        # ---- 주문 경로(_live) · 취소 · 정정 ----
+        wl_path = os.path.join(dd, "watchlist.json")
+        with open(wl_path, "w", encoding="utf-8") as f:
+            json.dump({"symbols": []}, f)
+        cfg_m = {"market": market, "data_dir": dd, "watchlist": wl_path, "default_mode": "live"}
+        trader = wd.ManualTrader(cfg_m)
+        res_live = trader._live("live", "buy", "005930", "삼성전자", 1, "limit", 71200, 71200, "", 71200)
+        det_live = [c for c in paper_ad.calls if c[0] == "place_order"]
+        check("#9777 주문 경로(_live) — KiwoomBrokerAdapter.place_order(kt10000) 로 전송 · 한투 KisApi 호출 0건",
+              res_live.get("ok") is True and (res_live.get("order") or {}).get("odno") == "000123"
+              and (res_live.get("order") or {}).get("tr_id") == "kt10000"
+              and len(det_live) == 1 and det_live[0][1:6] == ("buy", "005930", 1, 71200, "00")
+              and trap["kisapi_init"] == 0,
+              f"res={str(res_live.get('order'))[:120]} place={len(det_live)}")
+        mod = wd.modify_kis_order(api_r, "005930", "000123", 1, 70100, "")
+        can = api_r.cancel_order("005930", "000123", 1, "")
+        check("#9777 취소·정정 경로 — cancel_order(kt10003) · modify_kis_order→KiwoomBrokerAdapter.modify_order(kt10002)",
+              can.get("ok") is True and can.get("tr_id") == "kt10003"
+              and mod.get("ok") is True and mod.get("tr_id") == "kt10002" and mod.get("odno") == "000124"
+              and any(c[0] == "cancel_order" for c in real_ad.calls)
+              and any(c[0] == "modify_order" for c in real_ad.calls),
+              f"can={can.get('tr_id')} mod={mod.get('tr_id')}/{mod.get('odno')}")
+
+        # ---- 미지원 경로 — 한투 fallback 없이 명확한 안내 오류 ----
+        errs = {}
+        for name, call in (("investor", lambda: api_r.investor("005930")),
+                           ("vi_status", lambda: api_r.vi_status("20261230")),
+                           ("index_daily", lambda: api_r.index_daily("KOSPI")),
+                           ("index_price", lambda: api_r.index_price("KOSPI")),
+                           ("psbl_order", lambda: api_r.psbl_order("005930")),
+                           ("daily_fills", lambda: api_r.daily_fills("20261230", "20261230"))):
+            try:
+                call()
+                errs[name] = "no-error"
+            except ba.BrokerNotSupportedError as e:
+                errs[name] = "" if "키움증권" in str(e) and "한투 API로 대체 호출하지 않습니다" in str(e) else str(e)
+            except Exception as e:                                      # noqa: BLE001
+                errs[name] = type(e).__name__
+        inv_err = ""
+        try:
+            market.investor("005930")
+        except wd.MarketUnavailable as e:
+            inv_err = str(e) if "키움증권" in str(e) else ""
+        except Exception as e:                                          # noqa: BLE001
+            inv_err = type(e).__name__
+        check("#9777 미지원 경로 6종 — BrokerNotSupportedError(한국어 안내) · 시장 investor 도 키움 안내 오류 · 한투 KisApi 생성 0건",
+              all(v == "" for v in errs.values()) and "키움증권" in inv_err and trap["kisapi_init"] == 0,
+              f"errs={errs} inv={inv_err[:80]}")
+        idx = market.refresh_indices()
+        check("#9777 refresh_indices — 키움 계좌는 한투 지수 조회 대신 키움 미지원 안내를 기록(무한 재시도 없음)",
+              "키움증권" in str((idx.get("KOSPI") or {}).get("error")) and trap["kisapi_init"] == 0,
+              str((idx.get("KOSPI") or {}).get("error"))[:100])
+
+        # ---- 대시보드 WS — 키움 계좌면 한투 승인키 발급 요청 0건 ----
+        if wd.ws_client is not None:
+            def _dash_issue(*a, **k):
+                trap["approval"] += 1
+                return "APPROVAL"
+            wd.ws_client.issue_approval_key = _dash_issue
+
+            class _FakeFeed:
+                client = None
+                paper = False
+
+                def __init__(self):
+                    self.err = ""
+
+                def note_error(self, msg):
+                    self.err = str(msg)
+
+                def status(self):
+                    return {"connected": False, "last_error": self.err}
+
+            feed = _FakeFeed()
+            cfg_ws = {"market": market, "feed": feed, "watchlist": wl_path, "default_mode": "dry"}
+            st1 = wd.start_dashboard_ws_feed(cfg_ws)
+            st2 = wd.reload_dashboard_ws_feed(cfg_ws)
+            wd.ws_client.issue_approval_key = orig_issue
+            check("#9777 대시보드 WS — 키움 계좌는 /oauth2/Approval 요청 0건 · 키움 미지원 안내 · REST 폴백",
+                  trap["approval"] == 0 and st1 is None
+                  and "키움" in str(feed.err) and "키움" in str((st2 or {}).get("last_error")),
+                  f"approval={trap['approval']} err={feed.err[:80]}")
+
+        # ---- broker='kis' 허위 호환 — 기존 KisApi 경로 100% 유지 ----
+        kb.KisApi = orig_kisapi
+        made_before = len(made)
+        kis_keys = os.path.join(td2, ".kis_keys.json")
+        os.environ["KIS_KEYS_FILE"] = kis_keys
+        with open(kis_keys, "w", encoding="utf-8") as f:
+            json.dump({"accounts": {"paper": [{"id": "paper_1", "label": "한투 모의", "broker": "kis",
+                                                "app_key": "MOCKKEY", "app_secret": "MOCKSECRET",
+                                                "account": "50123456-01"}]},
+                       "active": {"paper": "paper_1"}}, f, ensure_ascii=False)
+        market2 = wd.MarketData(dd2, mock_base=MOCK_BASE)
+        market2.settings_getter = lambda: {"quote_source": "auto"}
+        api_k = market2.api("paper")
+        qa_k = market2.quote_api()
+        check("#9777 broker='kis' 허위 호환 — api()/quote_api() 가 기존 KisApi 그대로 반환 · 키움 어댑터 생성 0 · 한투 도메인 유지",
+              isinstance(api_k, orig_kisapi) and api_k.mode == "paper" and api_k.base == MOCK_BASE
+              and qa_k is api_k and len(made) == made_before,
+              f"type={type(api_k).__name__} base={getattr(api_k, 'base', '')} made={len(made) - made_before}")
+    finally:
+        kb.KisApi = orig_kisapi
+        wd._make_kiwoom_adapter = orig_maker
+        if wd.ws_client is not None and orig_issue is not None:
+            wd.ws_client.issue_approval_key = orig_issue
+        if getattr(kb, "ws_client", None) is not None and orig_ws_issue is not None:
+            kb.ws_client.issue_approval_key = orig_ws_issue
+        if _saved_kf is None:
+            os.environ.pop("KIS_KEYS_FILE", None)
+        else:
+            os.environ["KIS_KEYS_FILE"] = _saved_kf
+        for _d in (td, dd, dd2, td2):
+            shutil.rmtree(_d, ignore_errors=True)
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -5486,6 +5808,7 @@ def main():
         t_pr7173_manual_minute_all()
         t_pr9592_결제구분()
         t_pr221_kiwoom_settings_ui(run)
+        t_pr9777_kiwoom_routing(run)
     finally:
         dash.terminate()
         mock.terminate()
