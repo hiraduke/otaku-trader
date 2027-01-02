@@ -11459,6 +11459,58 @@ def t_ui_followup_5592_5796_ui():
               q2["val"] == "dry" and "mode-dry" in q2["cls"] and q2["dotBg"] == "rgb(99, 224, 174)"
               and q2["lbl"] == "수동" and q2["mode"] == "dry" and q2["smode"] == "dry",
               str(q2)[:300])
+        # ---------- 5) #9725 실화면 — 결제구분 드롭다운(현금/신용/미수) 콤팩트 최소 폭 · 가운데 정렬 · '모의투자 미지원' 문구 0건 · 매수/매도 버튼 잘림 0
+        fund_js = r"""(() => {
+            const sel = document.getElementById('chartQuickFund'), bar = document.getElementById('chartQuickBar');
+            if (!sel || !bar) return {missing: true};
+            const cs = getComputedStyle(sel);
+            const rect = e => { const b = e.getBoundingClientRect(); return {l: b.left, r: b.right, w: b.width}; };
+            const br = rect(bar), sr = rect(sel), buy = document.getElementById('chartQuickOC_buy'), sell = document.getElementById('chartQuickOC_sell');
+            const bur = buy ? rect(buy) : null, ser = sell ? rect(sell) : null;
+            return {opts: [...sel.options].map(o => [o.value, o.textContent, o.disabled]), val: sel.value,
+                    w: sr.w, cs: [cs.textAlign, cs.textAlignLast],
+                    note: !!document.getElementById('quickFundNote') || !!document.querySelector('.colq-fund-note'),
+                    phrase: bar.innerText.indexOf('모의투자 미지원') >= 0 || document.body.innerText.indexOf('모의투자 미지원') >= 0,
+                    selInBar: sr.l >= br.l - 0.5 && sr.r <= br.r + 0.5,
+                    buyInBar: !!bur && bur.l >= br.l - 0.5 && bur.r <= br.r + 0.5, sellInBar: !!ser && ser.l >= br.l - 0.5 && ser.r <= br.r + 0.5,
+                    sellInVw: !!ser && ser.r <= innerWidth + 0.5, buyInVw: !!bur && bur.r <= innerWidth + 0.5,
+                    ord: [...document.querySelectorAll('#ordFund button')].map(b => [b.dataset.fund, b.disabled, b.classList.contains('on'), getComputedStyle(b).textAlign]),
+                    docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth};
+        })()"""
+        fd = pg.evaluate(fund_js)
+        check("#9725 실화면(1440·가상) — #chartQuickFund 콤팩트 최소 폭(<=60px · 현금/신용/미수 라벨 그대로 · 기본 현금) · 가운데 정렬(text-align/text-align-last center) · '모의투자 미지원' 문구·안내 0건 · 매수/매도 버튼 줄 안에서 잘림 0",
+              not fd.get("missing") and fd["opts"] == [["cash", "현금", False], ["credit", "신용", False], ["margin", "미수", False]]
+              and fd["val"] == "cash" and 0 < fd["w"] <= 60 and fd["cs"] == ["center", "center"]
+              and not fd["note"] and not fd["phrase"] and fd["selInBar"] and fd["buyInBar"] and fd["sellInBar"]
+              and fd["buyInVw"] and fd["sellInVw"] and fd["docSw"] == fd["docCw"] == 1440
+              and fd["ord"] == [["cash", False, True, "center"], ["credit", False, False, "center"], ["margin", False, False, "center"]],
+              str(fd)[:420])
+        pg.select_option("#chartQuickAcct", "live")
+        pg.wait_for_function("state && state.mode === 'live'", timeout=15000)
+        time.sleep(0.4)
+        fl = pg.evaluate(fund_js)
+        check("#9725 실화면(1440·모의) — 모의에서도 옵션 라벨은 `현금/신용/미수` 그대로(문구 삭제) · 신용·미수 disabled 유지 · 기본 현금 · 폭·정렬 동일 · '모의투자 미지원' 0건 · #ordFund 신용·미수 비활성 · 매수/매도 잘림 0",
+              not fl.get("missing") and fl["opts"] == [["cash", "현금", False], ["credit", "신용", True], ["margin", "미수", True]]
+              and fl["val"] == "cash" and 0 < fl["w"] <= 60 and fl["cs"] == ["center", "center"]
+              and not fl["note"] and not fl["phrase"] and fl["selInBar"] and fl["buyInBar"] and fl["sellInBar"]
+              and fl["buyInVw"] and fl["sellInVw"] and fl["docSw"] == fl["docCw"] == 1440
+              and fl["ord"] == [["cash", False, True, "center"], ["credit", True, False, "center"], ["margin", True, False, "center"]],
+              str(fl)[:420])
+        pg.set_viewport_size({"width": 1024, "height": 1000})
+        time.sleep(0.5)
+        pg.evaluate("try { document.getElementById('chartQuickBar').scrollIntoView({block:'center'}); } catch(e){}")
+        time.sleep(0.3)
+        fn = pg.evaluate(fund_js)
+        check("#9725 실화면(좁은 폭 1024·모의) — 좁은 폭에서도 콤팩트 폭(<=60px)·가운데 정렬 유지 · 매수/매도 버튼 화면·줄 밖으로 밀리거나 잘림 0",
+              not fn.get("missing") and 0 < fn["w"] <= 60 and fn["cs"] == ["center", "center"]
+              and fn["opts"] == [["cash", "현금", False], ["credit", "신용", True], ["margin", "미수", True]]
+              and not fn["phrase"] and fn["selInBar"] and fn["buyInBar"] and fn["sellInBar"]
+              and fn["buyInVw"] and fn["sellInVw"] and fn["docSw"] <= 1024,
+              str(fn)[:420])
+        pg.set_viewport_size({"width": 1440, "height": 1000})
+        pg.evaluate("setModeQuiet('dry')")
+        pg.wait_for_function("state && state.mode === 'dry'", timeout=15000)
+        time.sleep(0.3)
         check("#5592~#5797 후속 UI 4건 실화면 점검 중 페이지 오류 0건", not errors, str(errors[:3])[:200])
         try:
             pg.close()

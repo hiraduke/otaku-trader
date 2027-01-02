@@ -186,12 +186,12 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-selwrap.kind-sell.armed .colq-ocbtn{background:#1d3350;color:#fff}
 .colq-selwrap .colq-sel{flex:0 0 auto;width:24px;min-width:24px;max-width:24px;height:100%;padding:0;border:0;border-radius:0;background:#161d26 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aeb8c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center/9px 5px;appearance:none;-webkit-appearance:none;-moz-appearance:none;color:transparent;font-size:12px;cursor:pointer}
 .colq-selwrap .colq-sel option{color:#e6ebf2;background:#12161b}
-/* 💳 #9592 결제구분 수동 선택(현금 기본 · 신용 · 미수) + 경고 배너·동의 체크박스 */
+/* 💳 #9592 결제구분 수동 선택(현금 기본 · 신용 · 미수) + 경고 배너·동의 체크박스
+   #9725: 내용 길이(현금/신용/미수 2글자)에 맞춘 최소 폭 + 가운데 정렬(익절·손절 .colq-sel 패턴과 동일) — 우측 매수/매도 버튼이 밀리지 않는다 */
 .colq-fundwrap{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
-.colq-fund{flex:0 0 auto;height:26px;padding:0 2px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#c3cad4;font-size:12px;cursor:pointer}
-.colq-fund option{background:#12161b;color:#e6ebf2;font-size:12px}
+.colq-fund{flex:0 0 auto;width:50px;min-width:50px;max-width:50px;height:26px;padding:0 1px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#c3cad4;font-size:12px;cursor:pointer;text-align:center;text-align-last:center}
+.colq-fund option{background:#12161b;color:#e6ebf2;font-size:12px;text-align:center}
 .colq-fundwrap.fund-warn .colq-fund{border-color:#b4544f;color:#ffb3ad;background:#2a1418}
-.colq-fund-note{font-size:12px;color:#ffb3ad;white-space:nowrap}
 .colq-fund-warn{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 8px;border-top:1px solid #6b3030;border-bottom:1px solid #6b3030;background:#2a1418;color:#ffd2cc;font-size:12px;line-height:1.35;flex:0 0 auto}
 .cfw-badge{font-weight:700;color:#ff9aa4;white-space:nowrap}
 .cfw-text{flex:1 1 320px;min-width:0}
@@ -2597,7 +2597,7 @@ const ChartOrderLines = (function(){
 
   /* ---------- #3743·#3745·#3747·#3750·#4294·#4948: 차트 바로 위 1줄 툴바 (비율 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운) ---------- */
   function settleQuickFund(ft){
-    /* 💳 #9592 결제구분 — 기본 현금. 모의(live)에서 신용·미수는 모의투자 미지원으로 차단한다. */
+    /* 💳 #9592 결제구분 — 기본 현금. 모의(live)에서 신용·미수는 차단한다(#9725: 안내 문구 없이 비활성만). */
     ft = String(ft || "cash").toLowerCase();
     if (["cash", "credit", "margin"].indexOf(ft) < 0) ft = "cash";
     const m = curAcctMode();
@@ -2651,11 +2651,10 @@ const ChartOrderLines = (function(){
       + `<label class="colq-f" id="chartQuickValLbl" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다">수량`
       + `<input type="text" id="chartQuickVal" class="colq-inp" inputmode="numeric" autocomplete="off" spellcheck="false" value="10" aria-label="매수·매도 수량" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다"></label>`
       + `<span class="colq-avail buy" id="chartQuickAvailWrap" aria-label="매수·매도 가능수량" title="매수·매도 가능수량"><span class="colq-avail-lbl" id="chartQuickAvailLbl">매수 가능</span><b id="chartQuickAvail">—</b></span>`
-      /* 💳 #9592 결제구분 수동 선택 — 기본 현금 · 신용 · 미수(모의투자 미지원 시 비활성) */
+      /* 💳 #9592 → #9725 결제구분 수동 선택 — 기본 현금 · 신용 · 미수(모의에서는 신용·미수 비활성) · 내용 길이에 맞춘 최소 폭 */
       + `<span class="colq-fundwrap" id="chartQuickFundWrap">`
       + `<select id="chartQuickFund" class="colq-fund" aria-label="결제구분 — 현금(기본) · 신용 · 미수" title="결제구분 — 현금(기본) / 신용 / 미수">`
-      + `<option value="cash">현금</option><option value="credit">신용</option><option value="margin">미수</option></select>`
-      + `<span class="colq-fund-note" id="quickFundNote" style="display:none">모의투자 미지원</span></span>`;
+      + `<option value="cash">현금</option><option value="credit">신용</option><option value="margin">미수</option></select></span>`;
     QUICK_KINDS.forEach(k => {
       const selHtml = `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
       /* #5942: 매수·매도는 라벨 버튼(클릭 → 원클릭 차트 주문 모드) + 바로 옆 화살표 드롭다운(기존 % 프리셋)으로 나눕니다.
