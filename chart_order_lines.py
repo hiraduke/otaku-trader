@@ -2176,9 +2176,16 @@ const ChartOrderLines = (function(){
        서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    if (!(await applyFundToPayload(payload, m, side, nm, qty, price))) return;   /* 💳 #9592 결제구분 가드 */
     /* #3828·#4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)과 진짜 에러만 doSubmit 응답에서 알린다 */
     S.submitting[id] = true;                    /* #5700 P0: 전송 중 중복 클릭·드래그 발주 차단 */
+    {   /* 💳 #9592 결제구분 가드 — 현금은 동기 통과, 실전 신용/미수만 확인 모달 대기 */
+      const _fg = applyFundToPayload(payload, m, side, nm, qty, price);
+      if (_fg !== true){
+        let _ok = false;
+        try { _ok = _fg ? (await _fg) : false; } catch(e){ _ok = false; }
+        if (!_ok){ delete S.submitting[id]; return; }
+      }
+    }
     d.needOrder = false;
     doSubmit(payload, nm, false, d.id).then(ok => {
       delete S.submitting[id];
@@ -2375,6 +2382,7 @@ const ChartOrderLines = (function(){
      서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
   async function oneClickSubmit(id){
     const d = draftById(id); if (!d) return;
+    if (S.submitting[id]) return;               /* 💳 #9592 전송 중 중복 원클릭 발주 차단 */
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)) return;
     let qty = Math.floor(Number(d.qty) || 0);
@@ -2400,14 +2408,23 @@ const ChartOrderLines = (function(){
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${sideTxt(side)} 주문 클릭 (${String(d.source || "") === "oneclick" ? "차트 원클릭 가격 클릭" : "호가 가격 원클릭"})`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    if (!(await applyFundToPayload(payload, m, side, nm, qty, price))) return;   /* 💳 #9592 결제구분 가드 */
     /* #4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)·진짜 에러만 doSubmit 응답에서 알린다 */
+    S.submitting[id] = true;                    /* 💳 #9592 전송 중 중복 원클릭 발주 차단 */
+    {   /* 💳 #9592 결제구분 가드 */
+      const _fg = applyFundToPayload(payload, m, side, nm, qty, price);
+      if (_fg !== true){
+        let _ok = false;
+        try { _ok = _fg ? (await _fg) : false; } catch(e){ _ok = false; }
+        if (!_ok){ delete S.submitting[id]; return; }
+      }
+    }
     /* #4100: 호가 클릭선(source:book)도 드롭다운선·미체결선과 똑같이 — 별도 [주문] 버튼 없이
        그 라인을 드래그해 놓는 순간(pointerup) 주문되도록 생성 시점부터 무장(needOrder=true).
        원클릭 주문은 지금 이 자리에서 바로 보내고, 전송 중에는 in-flight 가드로 중복 발송을 막은 뒤
        전송이 끝나고 라인이 남아 있으면(가상 유지 · 거부) 다시 무장한다. */
     d.needOrder = false;
     doSubmit(payload, nm, m === "dry", d.id).then(ok => {
+      delete S.submitting[id];
       const df = draftById(d.id);
       if (df) df.needOrder = true;
       if (df) saveDrafts();
@@ -2591,21 +2608,22 @@ const ChartOrderLines = (function(){
     }
     if (typeof setFundType === "function"){ setFundType(ft); return; }
   }
-  async function applyFundToPayload(payload, m, side, nm, qty, price){
-    /* 주문 전 결제구분 가드(공통 웹 헬퍼 우선) — 동의 미체크·모의 제한 시 차단, 실전 신용/미수는 [신용]/[미수] 배지 최종 확인. */
+  function applyFundToPayload(payload, m, side, nm, qty, price){
+    /* 주문 전 결제구분 가드(공통 웹 헬퍼 우선) — 동의 미체크·모의 제한 시 차단, 실전 신용/미수는 [신용]/[미수] 배지 최종 확인.
+       현금(기본)·비실전은 true/false 를 동기 반환하고, 실전 신용/미수만 확인 모달 Promise<boolean> 을 돌려준다
+       (#5700 P0: 기본 현금 경로가 동기라야 [주문] 연타 시 in-flight 가드가 즉시 걸린다). */
     let fg = {ok: true, fund_type: "cash"};
     try { if (typeof fundOrderGuard === "function") fg = fundOrderGuard(m); } catch(e){ fg = {ok: true, fund_type: "cash"}; }
     if (!fg || !fg.ok) return false;
     if (fg.fund_type && fg.fund_type !== "cash"){
-      if (String(m || "").toLowerCase() === "real" && typeof fundRealFinalConfirm === "function"){
-        let okc = true;
-        try { okc = await fundRealFinalConfirm(m, fg.fund_type, side, nm, qty, price); } catch(e){ okc = false; }
-        if (!okc) return false;
-      }
       payload.fund_type = fg.fund_type; payload.fund_ack = true;
       const ld = (typeof D === "function" ? D("fundLoanDt") : document.getElementById("fundLoanDt"));
       const v = (ld && ld.value) ? String(ld.value).replace(/\D/g, "").slice(0, 8) : "";
       if (fg.fund_type === "credit" && v) payload.loan_dt = v;
+      if (String(m || "").toLowerCase() === "real" && typeof fundRealFinalConfirm === "function"){
+        try { return Promise.resolve(fundRealFinalConfirm(m, fg.fund_type, side, nm, qty, price)).then(okc => okc === true); }
+        catch(e){ return false; }
+      }
     }
     return true;
   }
@@ -2955,8 +2973,18 @@ const ChartOrderLines = (function(){
     try { if (typeof logUiAction === "function") logUiAction("order_click", `${kindTxt(kind)} 주문 (차트 상단 드롭다운 선 · 손을 뗌)`, {symbol: code, screen: "메인 · 차트 주문선", detail: `지정가 ${qty}주 · ${won(price)}`}); } catch(e){}
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
-    if (!(await applyFundToPayload(payload, m, side, nm, qty, price))) return {ok: false, reason: "결제구분 확인 필요"};   /* 💳 #9592 결제구분 가드 */
     d.needOrder = false;                          // 전송 중 중복 발송 방지(in-flight 가드)
+    {   /* 💳 #9592 결제구분 가드 — 실전 신용/미수는 확인 모달 대기(취소 시 다시 무장) */
+      const _fg = applyFundToPayload(payload, m, side, nm, qty, price);
+      if (_fg !== true){
+        let _ok = false;
+        try { _ok = _fg ? (await _fg) : false; } catch(e){ _ok = false; }
+        if (!_ok){
+          const df0 = draftById(id); if (df0) df0.needOrder = true; if (df0) saveDrafts();
+          return {ok: false, reason: "결제구분 확인 필요"};
+        }
+      }
+    }
     /* #4100: 전송이 끝난 뒤 라인이 남아 있으면(가상 유지 · 거부) 다시 무장 — 어느 주문선이든 드래그→떼면 즉시 주문 */
     const r = await doSubmit(payload, nm, m === "dry", d.id);
     const df = draftById(id);
