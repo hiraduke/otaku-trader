@@ -14681,7 +14681,7 @@ def t_dry_orderbook_vwap_3800():
         html = req("/")[1].decode("utf-8", "replace")
         check("#3800 가상 응답 토스트 — 서버 message(VWAP·잔량) 표시 분기 + 가상 사전 '기록했습니다' 토스트 제거",
               'if (m === "dry" && r && r.fill && r.message){' in html
-              and 'if (mode !== "dry") toast(orderInstantToast(mode, side, nm, qty, type, px));' in html, "")
+              and 'if (mode !== "dry") toast(orderInstantToast(mode, side, nm, qty, type, px, false, fg.fund_type));' in html, "")
     except Exception as e:  # noqa: BLE001
         check("#3800 화면 토스트 분기 HTML 확인", False, str(e)[:120])
 

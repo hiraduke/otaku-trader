@@ -627,6 +627,23 @@ MODE_META = {
              "flag": "--live-real", "cred": "real", "real": True},
 }
 
+# 💳 #9592 결제구분 수동 선택 — 현금(기본) / 신용 / 미수. 기본값은 항상 현금이며 기존 주문 동작은 그대로다.
+FUND_TYPE_LABELS = {"cash": "현금", "credit": "신용", "margin": "미수"}
+FUND_TYPE_BADGES = {"credit": "[신용]", "margin": "[미수]"}
+
+
+def normalize_fund_type(raw):
+    """결제구분 정규화 — 빈 값은 기본 현금(cash), 그 외는 cash/credit/margin 만 허용."""
+    ft = str(raw or "cash").strip().lower() or "cash"
+    if ft not in FUND_TYPE_LABELS:
+        raise ValueError("결제구분(fund_type)은 cash(현금), credit(신용), margin(미수) 중 하나여야 합니다.")
+    return ft
+
+
+def fund_type_badge(fund_type):
+    """경고·확인 문구용 배지 표기 — 신용은 [신용], 미수는 [미수], 현금은 빈 문자열."""
+    return FUND_TYPE_BADGES.get(str(fund_type or "").strip().lower(), "")
+
 
 def key_status():
     """API 키 등록 상태 — 원문은 절대 내보내지 않고 '등록됨(끝 4자리)'또는 '미등록'만 돌려준다."""
@@ -5146,6 +5163,17 @@ class ManualTrader:
         if mode == "real" and body.get("confirm_real") is not True:
             raise PermissionError("실전 주문은 확인(confirm_real: true)이 있어야 전송합니다. 실제 자금이 주문됩니다.")
 
+        # 💳 #9592 결제구분 — 기본 현금(cash) 100% 유지 · 모의투자(live) 신용·미수는 400 거절 · 동의 체크 필수
+        fund_type = normalize_fund_type(body.get("fund_type"))
+        credit_type = str(body.get("credit_type") or "").strip() or None
+        loan_dt = str(body.get("loan_dt") or "").strip() or None
+        if fund_type == "cash":
+            credit_type = loan_dt = None
+        if mode == "live" and fund_type != "cash":
+            raise ValueError("모의투자는 신용·미수 주문을 지원하지 않습니다 — 현금 주문만 가능합니다.")
+        if fund_type != "cash" and body.get("fund_ack") is not True:
+            raise PermissionError("신용·미수 주문은 경고 확인에 동의(체크)해야 전송할 수 있습니다.")
+
         with self.lock:
             db_file = db_path_for(self.cfg["data_dir"], mode)
             doc, _ = load_watchlist_doc(self.cfg["watchlist"])
@@ -5185,8 +5213,9 @@ class ManualTrader:
 
             if mode == "dry":
                 return self._dry(mode, side, code, name, qty, otype, px, ref, ref_src,
-                                 est_amount, settings, db_file, pos)
-            return self._live(mode, side, code, name, qty, otype, px, ref, ref_src, est_amount)
+                                 est_amount, settings, db_file, pos, fund_type=fund_type)
+            return self._live(mode, side, code, name, qty, otype, px, ref, ref_src, est_amount,
+                              fund_type=fund_type, credit_type=credit_type, loan_dt=loan_dt)
 
     # ---- DRY-RUN: 로컬 모의 체결 (#3800: 호가 순회 · VWAP · #3965: 미체결 대기 · #4121: 보유·예수금 차단 없는 경고 통과)
     def _dry_orderbook(self, code, side):
@@ -5235,7 +5264,7 @@ class ManualTrader:
         return None, ""
 
     def _dry(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount,
-             settings, db_file, pos):
+             settings, db_file, pos, fund_type="cash"):
         if _kb is None:
             raise MarketUnavailable("매매 실행 엔진을 찾지 못해 원장에 기록할 수 없습니다.")
         # #6485·#6610: 가상 연습 수동 주문(즉시 체결·미체결 대기 접수 모두)은 장 운영 시간(평일 08:00~20:00)이면서 KRX 휴장일이 아닐 때만 허용한다.
@@ -5243,6 +5272,10 @@ class ManualTrader:
         #   과 같은 기준이며, 이미 접수된 장 외 미체결 주문은 그대로 둔다.
         if not _dry_match_session_open():
             raise ValueError(_dry_match_session_closed_msg())
+        fund_type = normalize_fund_type(fund_type)
+        fbadge = fund_type_badge(fund_type)
+        fprefix = (fbadge + " ") if fbadge else ""
+        ftag = (f" · {fbadge}") if fbadge else ""            # 원장 메모·사유·메시지에 결제구분 표시(현금은 기존과 동일)
         side_lbl = "매수" if side == "buy" else "매도"
         disp = name or code
         td = datetime.now().strftime("%Y%m%d")
@@ -5290,7 +5323,7 @@ class ManualTrader:
                             warns = _join_warns(warns, [_dry_cash_warn_msg(need, avail, reserved)])
                     odno = _dry_next_odno(db_file)
                     # #6569: 가상 연습(dry) 원장 사유·주문 메모의 옛 표기 `모의` → 화면 모드 이름 `가상`
-                    note = f"수동 {side_lbl}(가상·대시보드, 지정가)"
+                    note = f"수동 {side_lbl}(가상·대시보드, 지정가{ftag})"
                     store.add_order(trade_date=td, code=code, name=name, side=side, qty=qty, price=px,
                                     ord_dvsn="00", tr_id="", odno=odno, status="SENT", note=note)
                     store.add_pending(trade_date=td, code=code, side=side, qty=qty, expect_price=px,
@@ -5298,9 +5331,9 @@ class ManualTrader:
                     journal.row("ORDER", trade_date=td, code=code, name=name, side=side_lbl, qty=qty,
                                 price=px, status="미체결 대기", odno=odno, note=note)
                     if side == "buy":
-                        msg = f"가상 연습 매수 · {disp} {qty}주 · 미체결 대기 — 지정가 {px:,}원 (매도 1호가 {best:,}원)"
+                        msg = f"{fprefix}가상 연습 매수 · {disp} {qty}주 · 미체결 대기 — 지정가 {px:,}원 (매도 1호가 {best:,}원)"
                     else:
-                        msg = f"가상 연습 매도 · {disp} {qty}주 · 미체결 대기 — 지정가 {px:,}원 (매수 1호가 {best:,}원)"
+                        msg = f"{fprefix}가상 연습 매도 · {disp} {qty}주 · 미체결 대기 — 지정가 {px:,}원 (매수 1호가 {best:,}원)"
                         if sell_clamp:
                             msg = msg + " · " + _dry_sell_clamp_msg(
                                 sell_clamp["held_qty"], sell_clamp["reserved_sell_qty"],
@@ -5319,6 +5352,8 @@ class ManualTrader:
                         out.update({"qty": qty, "available_qty": sell_avail, "clamped": bool(sell_clamp)})
                         if sell_clamp:
                             out.update(sell_clamp)
+                    if fund_type != "cash":
+                        out["fund_type"] = fund_type
                     out.update(wf)
                     return out
 
@@ -5329,8 +5364,10 @@ class ManualTrader:
                         # #4121: 예수금·미체결 매수 예약 초과도 거절하지 않고 경고 문구와 함께 통과
                         warns = _join_warns(warns, [_dry_cash_warn_msg(need, avail, reserved)])
                 res = _dry_exec_fill(store, journal, settings, db_file, code, name, side, qty, walk,
-                                     odno="MANUAL", fill_kind="호가체결", warnings=warns)
+                                     odno="MANUAL", fill_kind=("호가체결" + ftag), warnings=warns)
                 msg, fill = res["msg"], res["fill"]
+                if fprefix and not msg.startswith(fprefix):
+                    msg = fprefix + msg
                 warns = res.get("warnings") or warns
                 if sell_clamp:
                     msg = msg + " · " + _dry_sell_clamp_msg(
@@ -5351,11 +5388,14 @@ class ManualTrader:
             out.update({"qty": qty, "available_qty": sell_avail, "clamped": bool(sell_clamp)})
             if sell_clamp:
                 out.update(sell_clamp)
+        if fund_type != "cash":
+            out["fund_type"] = fund_type
         out.update(_dry_warn_fields(warns))
         return out
 
     # ---- LIVE-PAPER: 한투 모의주문
-    def _live(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount):
+    def _live(self, mode, side, code, name, qty, otype, px, ref, ref_src, est_amount,
+              fund_type="cash", credit_type=None, loan_dt=None):
         if _kb is None:
             raise MarketUnavailable("매매 실행 엔진을 찾지 못해 주문할 수 없습니다.")
         real = (mode == "real")
@@ -5364,12 +5404,20 @@ class ManualTrader:
         send_px = px if otype == "limit" else 0
         if side == "sell" and otype == "market":
             send_px = 0
-        resp = api.order_cash(side, code, qty, send_px, dvsn)
+        fund_type = normalize_fund_type(fund_type)
+        fbadge = fund_type_badge(fund_type)
+        fprefix = (fbadge + " ") if fbadge else ""
+        ftag = (f" · {fbadge}") if fbadge else ""
+        if fund_type == "cash":
+            resp = api.order_cash(side, code, qty, send_px, dvsn)
+        else:
+            resp = api.order_cash(side, code, qty, send_px, dvsn, fund_type=fund_type,
+                                  credit_type=credit_type, loan_dt=loan_dt)
         if not resp.get("ok"):
             raise RuntimeError(f"주문이 거절되었습니다: {resp.get('msg_cd', '')} {resp.get('msg1', '')}".strip())
         td = datetime.now().strftime("%Y%m%d")
         store = _kb.Store(db_path_for(self.cfg["data_dir"], mode))
-        note = f"수동 {'매수' if side == 'buy' else '매도'}(대시보드{'·실전' if real else ''}, {'시장가' if dvsn == '01' else '지정가'})"
+        note = f"수동 {'매수' if side == 'buy' else '매도'}(대시보드{'·실전' if real else ''}, {'시장가' if dvsn == '01' else '지정가'}{ftag})"
         try:
             store.add_order(trade_date=td, code=code, name=name, side=side, qty=qty,
                             price=(px if otype == "limit" else (ref or 0)), ord_dvsn=dvsn,
@@ -5393,13 +5441,17 @@ class ManualTrader:
         except Exception:
             pass
         label = ("실전 주문" if real else "모의주문")
-        return {"ok": True, "mode": mode, "message":
-                f"{label}을 전송했습니다 (주문번호 {resp.get('odno', '')}, TR {resp.get('tr_id', '')}). "
+        out = {"ok": True, "mode": mode, "message":
+                f"{fprefix}{label}을 전송했습니다 (주문번호 {resp.get('odno', '')}, TR {resp.get('tr_id', '')}). "
                 f"체결은 자동매매의 잔고 동기화 때 원장에 기록됩니다.",
                 "order": {"odno": resp.get("odno", ""), "tr_id": resp.get("tr_id", ""),
                           "qty": qty, "price": (px if otype == "limit" else (ref or 0)),
                           "dvsn": dvsn},
                 "ref_price": ref, "ref_source": ref_src, "est_amount": round(est_amount)}
+        if fund_type != "cash":
+            out["fund_type"] = fund_type
+            out["order"]["fund_type"] = fund_type
+        return out
 
 
 # ---------------------------------------------------------------- #5850 비구독 호가 비동기 워커·캐시 (WS 수신 스레드 블로킹 제거)
@@ -13950,6 +14002,14 @@ body.chart-popout .chart-head .ch-popout-btn{margin-left:8px}
                     <button data-type="limit">지정가</button>
                   </div>
                 </div>
+                <div class="field full" id="ordFundWrap">
+                  <label>결제구분 <span class="lbl-sub" id="ordFundNote">기본값 현금</span></label>
+                  <div class="seg" id="ordFund" role="group" aria-label="결제구분 — 현금(기본) / 신용 / 미수">
+                    <button type="button" data-fund="cash" class="on" title="현금 주문(기본값)">현금</button>
+                    <button type="button" data-fund="credit" title="신용 주문 — 반대매매·이자·담보비율·원금 초과 손실 주의">신용</button>
+                    <button type="button" data-fund="margin" title="미수 주문 — 결제일 미입금 시 연체료·미수동결·반대매매 주의">미수</button>
+                  </div>
+                </div>
                 <div class="field half">
                   <label>금액 (원) <span class="lbl-sub">· 수량 비우면 계산</span></label>
                   <input type="number" id="ordAmount" min="0" step="1000" placeholder="예: 2000000">
@@ -16400,6 +16460,8 @@ function setMode(next){
   updateModeBadge();
   /* #4242·#4243: 화면 실행 구분이 바뀌면 차트 위 빠른주문 줄의 수동 계좌 드롭다운(#chartQuickAcct)도 즉시 따라간다 */
   try { if (window.ChartOrderLines && ChartOrderLines.syncAcct) ChartOrderLines.syncAcct(); } catch(e){}
+  /* #9592 결제구분 UI — 모의(live)에서는 신용·미수 비활성화, 실전/가상은 선택 상태 반영 */
+  try { if (typeof syncFundUi === "function") syncFundUi(); } catch(e){}
   if (mode === "live" && !(state && state.available && state.available.live)){
     toast("모의 매매 기록이 아직 없습니다. 자동매매를 '모의 매매'로 시작하면 쌓입니다.");
   }
@@ -16572,7 +16634,10 @@ function ask(title, body, okLabel, onOk, extraHtml, okClass){
   const inp = $("mExtra").querySelector("input");
   if (inp) setTimeout(()=>inp.focus(), 60);
 }
-function closeModal(){ $("mask").classList.remove("on"); modalOk=null; }
+function closeModal(){ $("mask").classList.remove("on"); modalOk=null;
+  const __c = (typeof __fundConfirmCancel === "function") ? __fundConfirmCancel : null;
+  __fundConfirmCancel = null; if (__c) __c();
+}
 $("mCancel").onclick = closeModal;
 $("mOk").onclick = () => { const f = modalOk; if (f && f() === false) return; closeModal(); };
 $("mask").onclick = (e) => { if (e.target === $("mask")) closeModal(); };
@@ -19133,8 +19198,112 @@ function syncBottomPanelHeads(){
 window.addEventListener("resize", () => { clearTimeout(window.__bphT); window.__bphT = setTimeout(syncBottomPanelHeads, 90); });
 
 /* ---------- 주문표 · 10호가 호가창 ---------- */
-const ORD = {side:"buy", type:"market", code:""};
+const ORD = {side:"buy", type:"market", code:"", fundType:"cash", fundAck:false};
 const OB = {code:"", data:null, at:0, busy:false, err:""};
+
+/* ---------- 💳 #9592 결제구분 수동 선택 — 현금(기본 고정) / 신용 / 미수 · 안전장치 ---------- */
+const FUND_TYPES = ["cash", "credit", "margin"];
+const FUND_LABELS = {cash: "현금", credit: "신용", margin: "미수"};
+const FUND_WARN_TEXT = {
+  credit: "신용 주문 주의 — 이자·담보비율 유지 의무가 있고, 담보 부족 시 반대매매(강제 청산)로 원금을 초과한 손실이 날 수 있습니다. 신용거래 약정·신용가능 종목인지 먼저 확인하세요.",
+  margin: "미수 주문 주의 — 결제일(T+2)까지 대금을 입금하지 않으면 연체료(10%)·미수동결계좌 지정·반대매매 위험이 있고, 원금을 초과한 손실이 날 수 있습니다. 계좌가 증거금 40% 계좌로 설정되어 있어야 합니다."
+};
+function fundBadge(ft){ return (ft === "credit") ? "[신용]" : (ft === "margin" ? "[미수]" : ""); }
+function fundTypeNow(){
+  return (typeof ORD !== "undefined" && ORD && FUND_TYPES.indexOf(ORD.fundType) >= 0) ? ORD.fundType : "cash";
+}
+function setFundAck(v){ if (ORD) ORD.fundAck = (v === true); syncFundUi(); }
+function setFundType(ft){
+  ft = String(ft || "").toLowerCase();
+  if (FUND_TYPES.indexOf(ft) < 0) ft = "cash";
+  const m = String((typeof mode !== "undefined" && mode) || "dry").toLowerCase();
+  if (m === "live" && ft !== "cash"){
+    toast("모의투자는 신용·미수 주문을 지원하지 않습니다.", true);
+    syncFundUi(); return;
+  }
+  ORD.fundType = ft;
+  ORD.fundAck = false;          /* 결제구분을 바꾸면 확인 동의를 다시 받는다 */
+  syncFundUi();
+  if (ft !== "cash") toast(fundBadge(ft) + " 주문 — 경고를 확인하고 동의 체크박스를 눌러야 전송됩니다.");
+  else toast("결제구분: 현금(기본)");
+}
+function syncFundUi(){
+  try {
+    const m = String((typeof mode !== "undefined" && mode) || "dry").toLowerCase();
+    const live = (m === "live");                 /* 모의(live)에서는 신용·미수 비활성화 + 모의투자 미지원 */
+    if (live && ORD.fundType !== "cash"){ ORD.fundType = "cash"; ORD.fundAck = false; }
+    if (FUND_TYPES.indexOf(ORD.fundType) < 0) ORD.fundType = "cash";
+    const ft = ORD.fundType;
+    const warn = (ft !== "cash");
+    const sel = $("chartQuickFund");
+    if (sel){
+      [...sel.options].forEach(o => {
+        if (o.value === "cash") { o.disabled = false; return; }
+        o.disabled = live;
+        o.textContent = (FUND_LABELS[o.value] || o.value) + (live ? " (모의투자 미지원)" : "");
+      });
+      if (sel.value !== ft) sel.value = ft;
+      const w = $("chartQuickFundWrap"); if (w) w.classList.toggle("fund-warn", warn);
+      const note = $("quickFundNote"); if (note) note.style.display = live ? "" : "none";
+      sel.title = live
+        ? "결제구분 — 모의투자 미지원 (현금만 선택 가능)"
+        : (warn ? (fundBadge(ft) + " " + FUND_WARN_TEXT[ft]) : "결제구분 — 현금(기본) / 신용 / 미수 · 신용·미수는 경고 확인 동의가 필요합니다");
+    }
+    document.querySelectorAll("#ordFund button").forEach(b => {
+      const f = b.dataset.fund;
+      b.classList.toggle("on", f === ft);
+      b.disabled = live && f !== "cash";
+      b.title = (live && f !== "cash") ? "모의투자 미지원" : (f === "credit" ? "신용 주문 — 반대매매·이자·담보비율·원금 초과 손실 주의" : (f === "margin" ? "미수 주문 — 연체료·미수동결·반대매매 주의" : "현금 주문(기본값)"));
+    });
+    const ordNote = $("ordFundNote");
+    if (ordNote) ordNote.textContent = live ? "모의투자 미지원 — 현금만 선택 가능" : (warn ? (fundBadge(ft) + " 주의 문구 확인 필요") : "기본값 현금");
+    const wb = $("chartFundWarn");
+    if (wb){
+      wb.style.display = warn ? "" : "none";
+      if (warn){
+        const bd = $("fundWarnBadge"); if (bd) bd.textContent = fundBadge(ft);
+        const tx = $("fundWarnText"); if (tx) tx.textContent = FUND_WARN_TEXT[ft] || "";
+        const ack = $("fundAckChk");
+        if (ack){ ack.checked = (ORD.fundAck === true); ack.onchange = () => setFundAck(ack.checked); }
+        const act = $("fundAckTxt"); if (act) act.textContent = "위 위험을 확인했으며 " + fundBadge(ft) + " 주문에 동의합니다";
+        const lw = $("fundLoanWrap"); if (lw) lw.hidden = !(ft === "credit");
+      }
+    }
+  } catch(e){}
+}
+/* 주문 전 공통 가드 — 신용·미수는 모의투자 차단 + 동의 체크 필수. 통과 시 fund_type/fund_ack 를 돌려준다. */
+function fundOrderGuard(m){
+  const ft = fundTypeNow();
+  if (ft === "cash") return {ok: true, fund_type: "cash"};
+  if (String(m || "").toLowerCase() === "live"){
+    toast("모의투자는 신용·미수 주문을 지원하지 않습니다.", true);
+    return {ok: false};
+  }
+  if (!(ORD && ORD.fundAck === true)){
+    toast("신용·미수 주문은 경고 확인 동의(체크)를 해야 전송할 수 있습니다.", true);
+    return {ok: false};
+  }
+  return {ok: true, fund_type: ft, fund_ack: true};
+}
+let __fundConfirmCancel = null;
+function askConfirmAsync(title, body, okLabel, okClass){
+  return new Promise(resolve => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; __fundConfirmCancel = null; resolve(v); };
+    ask(title, body, okLabel, () => { finish(true); return true; }, "", okClass || "danger");
+    __fundConfirmCancel = () => finish(false);
+  });
+}
+async function fundRealFinalConfirm(m, ft, side, nm, qty, px){
+  if (String(m || "").toLowerCase() !== "real" || ft === "cash") return true;
+  const badge = fundBadge(ft), lbl = FUND_LABELS[ft] || "";
+  const sname = (side === "sell") ? "매도" : "매수";
+  const body = "<b>" + badge + " 실전 " + sname + " 주문 — 실제 자금이 주문됩니다.</b><br>"
+    + (FUND_WARN_TEXT[ft] || "") + "<br>"
+    + (nm ? (esc(String(nm)) + " · ") : "") + n(Math.floor(Number(qty) || 0)) + "주 · " + won(Math.round(Number(px) || 0))
+    + "<br><span style='color:#d4909c;font-size:11.5px'>" + badge + " 실전 주문은 되돌릴 수 없습니다.</span>";
+  return await askConfirmAsync(badge + " 실전 " + lbl + " 주문 최종 확인", body, badge + " 실전 주문 전송", "danger");
+}
 
 function orderRef(){
   if (!state) return null;
@@ -19530,15 +19699,17 @@ $("ordCode").addEventListener("input", e=>{
 });
 document.querySelectorAll("#ordSide button").forEach(b=>{ b.onclick = ()=>{ ORD.side=b.dataset.side; updateOrderForm(); }; });
 document.querySelectorAll("#ordType button").forEach(b=>{ b.onclick = ()=>{ ORD.type=b.dataset.type; updateOrderForm(); }; });
+document.querySelectorAll("#ordFund button").forEach(b=>{ b.onclick = ()=>{ if (typeof setFundType === "function") setFundType(b.dataset.fund); }; });
 $("ordAll").onclick = ()=>{ const ref = orderRef(); if (ref&&ref.pos) { $("ordQty").value = ref.pos.qty; updateOrderForm(); toast(`보유 ${n(ref.pos.qty)}주를 수량에 넣었습니다.`); } else toast("보유 수량이 없습니다.", true); };
 
-/* #3517·#3532: 가상 연습·모의·실전 수동 주문 즉시 전송 토스트 — 모드 · 종목 · 구분 · 수량 · 가격 */
-function orderInstantToast(m, side, name, qty, type, px, done){
+/* #3517·#3532: 가상 연습·모의·실전 수동 주문 즉시 전송 토스트 — 모드 · 종목 · 구분 · 수량 · 가격 · 결제구분 배지 */
+function orderInstantToast(m, side, name, qty, type, px, done, fundType){
   const tag = (m === "live") ? "모의" : (m === "real" ? "실전" : "가상 연습");
   const sd = (side === "sell") ? "매도" : "매수";
   const priceTxt = (type === "limit") ? ("지정가 " + won(px)) : (px ? ("시장가 " + won(px)) : "시장가");
   const tail = done ? ((m === "dry") ? " — 기록했습니다" : " — 전송했습니다") : "";
-  return tag + " " + sd + " · " + (name || "종목") + " " + n(Math.floor(Number(qty) || 0)) + "주 · " + priceTxt + tail;
+  const badge = (typeof fundBadge === "function" && fundType) ? (fundBadge(fundType) ? fundBadge(fundType) + " " : "") : "";
+  return badge + tag + " " + sd + " · " + (name || "종목") + " " + n(Math.floor(Number(qty) || 0)) + "주 · " + priceTxt + tail;
 }
 /* #3537: 방금 접수한 미체결 주문을 토스트 [취소] 버튼에서 바로 취소한다 (기존 /api/order_cancel) */
 async function cancelRecentOrderApi(m, code, odno){
@@ -19551,8 +19722,8 @@ async function cancelRecentOrderApi(m, code, odno){
     chartSyncBroadcast("orderlines", {reason: "cancel", code: code || ""});   // #5579 주문 취소를 다른 창에도 즉시 반영
   }catch(e){ toast((e && e.message) || "미체결 주문을 취소하지 못했습니다.", true); }
 }
-function toastOrderResult(m, side, nm, qty, type, px, code, odno, done){
-  const msg = orderInstantToast(m, side, nm, qty, type, px, done);
+function toastOrderResult(m, side, nm, qty, type, px, code, odno, done, fundType){
+  const msg = orderInstantToast(m, side, nm, qty, type, px, done, fundType);
   if (m === "dry"){
     if (odno){
       /* #3965: 가상 미체결 대기 접수 — [취소] 버튼으로 /api/order_cancel 가상 대기 주문을 바로 취소한다 */
@@ -19571,7 +19742,7 @@ function toastOrderResult(m, side, nm, qty, type, px, code, odno, done){
       onClick: () => toast("취소할 미체결 주문이 없습니다.")});
   }
 }
-$("ordSubmit").onclick = () => {
+$("ordSubmit").onclick = async () => {
   const code = ($("ordCode").value||"").trim().toUpperCase();
   if (!/^[0-9A-Z]{6}$/.test(code)) { toast("종목코드를 6자리 넣어 주세요.", true); return; }
   const ex = ordExecInfo();
@@ -19586,15 +19757,27 @@ $("ordSubmit").onclick = () => {
   if (!qty) { toast("수량을 넣어 주세요 (금액으로 계산할 수 있습니다).", true); return; }
   if (type==="limit" && !price) { toast("지정가를 넣어 주세요.", true); return; }
   const nm = (CH.data && CH.data.code===code && CH.data.name) || "종목";
+  // 💳 #9592 결제구분 안전장치 — 모의투자 신용·미수 차단 · 동의 체크 필수 · 실전 신용/미수 최종 확인 모달([신용]/[미수] 배지)
+  const fg = (typeof fundOrderGuard === "function") ? fundOrderGuard(mode) : {ok:true, fund_type:"cash"};
+  if (!fg.ok) return;
+  if (mode === "real" && fg.fund_type !== "cash"){
+    const okc = await fundRealFinalConfirm(mode, fg.fund_type, side, nm, qty, px);
+    if (!okc) return;
+  }
   // #2816~#2823: 매수/매도 버튼 클릭 기록 (실제 주문 전송은 서버 /api/manual_order 에서 따로 기록)
   logUiAction("order_click", `${side==="buy"?"매수":"매도"} 주문 버튼 클릭`, {symbol: code, screen: "메인 · 호가 주문",
-    detail: `${type==="limit"?"지정가":"시장가"} ${qty}주 · ${mode==="real"?"실전":mode==="live"?"모의":"가상"}`});
+    detail: `${type==="limit"?"지정가":"시장가"} ${qty}주 · ${mode==="real"?"실전":mode==="live"?"모의":"가상"} · ${(FUND_LABELS[fg.fund_type]||"현금")}`});
   /* #3532: 가상 연습·모의·실전 3모드 모두 프론트 확인 모달 없이 클릭 즉시 /api/manual_order 전송 + 짧은 토스트.
-     서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
+     서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. (신용·미수 실전은 위에서 [신용]/[미수] 최종 확인 모달을 거친다.) */
   const payload = {mode, code, side, type, qty, amount: qty?null:amount, price};
+  if (fg.fund_type !== "cash"){
+    payload.fund_type = fg.fund_type; payload.fund_ack = true;
+    const ld = (($("fundLoanDt")||{}).value || "").replace(/\D/g, "").slice(0, 8);
+    if (fg.fund_type === "credit" && ld) payload.loan_dt = ld;
+  }
   if (mode === "live") payload.confirm = "LIVE";
   if (mode === "real") payload.confirm_real = true;
-  if (mode !== "dry") toast(orderInstantToast(mode, side, nm, qty, type, px));   /* #3800: 가상은 서버가 돌려준 체결 결과(VWAP·거절)를 응답 토스트로 보여 준다 */
+  if (mode !== "dry") toast(orderInstantToast(mode, side, nm, qty, type, px, false, fg.fund_type));   /* #3800: 가상은 서버가 돌려준 체결 결과(VWAP·거절)를 응답 토스트로 보여 준다 */
   sendOrder(payload, nm);
 };
 async function sendOrder(payload, nm){
@@ -19612,7 +19795,7 @@ async function sendOrder(payload, nm){
       toast(String(r.message), false, {label: "취소", title: "방금 접수한 가상 미체결 주문을 취소합니다",
         onClick: () => cancelRecentOrderApi("dry", (payload && payload.code) || "", r.order && r.order.odno)});
     } else {
-      toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);
+      toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true, payload.fund_type);
     }
     $("ordQty").value = ""; $("ordAmount").value = "";
     await refresh();

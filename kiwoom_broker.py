@@ -60,6 +60,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from broker_adapter import (
     DEFAULT_EXCHANGE,
+    DEFAULT_FUND_TYPE,
     BalanceDict,
     BrokerAdapter,
     BrokerCapabilities,
@@ -69,6 +70,7 @@ from broker_adapter import (
     OrderbookDict,
     QuoteDict,
     normalize_exchange,
+    normalize_fund_type,
 )
 
 # ---------------------------------------------------------------- 공식 상수
@@ -98,6 +100,10 @@ KIWOOM_CAPABILITIES = BrokerCapabilities(
     supports_vi=False,
     supports_orderbook_ratio=False,
     supports_modify=True,
+    # 신용: 공식 명세 kt10006(신용 매수)/kt10007(신용 매도) POST /api/dostk/crdordr (모의·실계좌 미검증).
+    # 미수: 키움 REST 명세에 별도 미수 주문 TR 이 없다 → 미지원.
+    supports_credit=True,
+    supports_margin=False,
     supports_investor=False,
     supports_index=False,
     max_rps_rest=5.0,
@@ -685,11 +691,22 @@ class KiwoomBrokerAdapter(BrokerAdapter):
         raise ValueError(f"키움 어댑터가 지원하지 않는 주문구분입니다: {dvsn!r} (지원: 00 지정가, 01 시장가)")
 
     def place_order(self, side: str, code: str, qty: int, price: int, dvsn: str = "00",
-                    exchange: str = DEFAULT_EXCHANGE) -> OrderResultDict:
-        """현금 매수(kt10000)/매도(kt10001) 주문. 주문 TR 은 재전송하지 않는다(retry=False)."""
+                    exchange: str = DEFAULT_EXCHANGE, fund_type: str = DEFAULT_FUND_TYPE,
+                    credit_type: str | None = None, loan_dt: str | None = None) -> OrderResultDict:
+        """현금 매수(kt10000)/매도(kt10001) 주문. 주문 TR 은 재전송하지 않는다(retry=False).
+
+        fund_type(#9592): cash(기본 · 기존과 동일) | credit(kt10006/kt10007 · 실전 전용 · 공식 명세만 대조) |
+        margin(미지원 · BrokerNotSupportedError).
+        """
         side_l = str(side or "").strip().lower()
         if side_l not in ("buy", "sell"):
             raise ValueError(f"주문 방향(side)은 buy/sell 이어야 합니다: {side!r}")
+        ft = normalize_fund_type(fund_type)
+        if ft == "margin":
+            raise BrokerNotSupportedError(
+                "키움증권 REST 어댑터는 미수 주문 TR 을 지원하지 않습니다 (현금 또는 신용만 선택할 수 있습니다).")
+        if ft == "credit":
+            return self._place_credit_order(side_l, code, qty, price, dvsn, exchange, credit_type, loan_dt)
         ex = normalize_exchange(exchange)
         self._guard_exchange(ex)
         q = int(qty)
@@ -714,6 +731,53 @@ class KiwoomBrokerAdapter(BrokerAdapter):
         }
         status, parsed, _ = self._client.call(api_id, "/api/dostk/ordr", body, retry=False)
         return self._order_result(status, parsed, api_id)
+
+    def _place_credit_order(self, side_l: str, code: str, qty: int, price: int, dvsn: str,
+                            exchange: str, credit_type: str | None = None,
+                            loan_dt: str | None = None) -> OrderResultDict:
+        """키움 신용주문 — 공식 명세 kt10006(매수)/kt10007(매도) POST /api/dostk/crdordr.
+
+        매도는 crd_deal_tp(33:융자 · 99:융자합)와 crd_loan_dt(대출일 YYYYMMDD)를 싣는다.
+        실계좌·모의투자 모두 실주문 검증 전이므로 모의 모드는 차단하고, 실전만 공식 파라미터로 보낸다.
+        (현재 대시보드 주문 경로는 키움 어댑터를 쓰지 않는다 — 인터페이스 일관성·후속 연결용.)
+        """
+        if getattr(self._client, "mode", "paper") != "real":
+            raise BrokerNotSupportedError("키움증권 신용 주문(kt10006/kt10007)은 모의투자에서 지원하지 않습니다.")
+        ex = normalize_exchange(exchange)
+        self._guard_exchange(ex)
+        q = int(qty)
+        if q <= 0:
+            raise ValueError("주문수량(qty)이 필요합니다.")
+        trde_tp = self._trde_tp(dvsn)
+        p = int(price or 0)
+        if trde_tp == "3":
+            ord_uv = ""
+        else:
+            if p <= 0:
+                raise ValueError("지정가 주문가격(price)이 필요합니다.")
+            ord_uv = str(p)
+        api_id = "kt10006" if side_l == "buy" else "kt10007"
+        body = {
+            "dmst_stex_tp": ex,
+            "stk_cd": _plain_code(code),
+            "ord_qty": str(q),
+            "ord_uv": ord_uv,
+            "trde_tp": trde_tp,
+            "cond_uv": "",
+        }
+        if side_l == "sell":
+            deal_tp = str(credit_type or "99").strip() or "99"
+            if deal_tp not in ("33", "99"):
+                raise ValueError(f"키움 신용거래구분(crd_deal_tp)은 33(융자) 또는 99(융자합)이어야 합니다: {credit_type!r}")
+            ld = str(loan_dt or "").strip()
+            if ld and not (len(ld) == 8 and ld.isdigit()):
+                raise ValueError(f"대출일(crd_loan_dt)은 YYYYMMDD 8자리여야 합니다: {loan_dt!r}")
+            body["crd_deal_tp"] = deal_tp
+            body["crd_loan_dt"] = ld
+        status, parsed, _ = self._client.call(api_id, "/api/dostk/crdordr", body, retry=False)
+        res = dict(self._order_result(status, parsed, api_id))
+        res["fund_type"] = "credit"
+        return res
 
     def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "",
                      exchange: str = DEFAULT_EXCHANGE) -> OrderResultDict:

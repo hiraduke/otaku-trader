@@ -113,6 +113,13 @@ TR_PSBL_PAPER = "VTTC8908R"      # 모의투자 주식매수가능금액조회
 TR_BUY_REAL = "TTTC0012U"        # 실전 주식 매수 주문
 TR_SELL_REAL = "TTTC0011U"       # 실전 주식 매도 주문
 TR_CANCEL_REAL = "TTTC0013U"      # 실전 주식주문 정정취소(취소)
+# 결제구분 수동 선택(💳 #9592) — 신용 주문 TR(실전 전용 · 모의투자 미지원).
+# 출처: 한국투자증권 공식 저장소 koreainvestment/open-trading-api
+#   examples_llm/domestic_stock/order_credit/order_credit.py (2027-01-02 대조)
+#   POST /uapi/domestic-stock/v1/trading/order-credit · 매수 TTTC0052U / 매도 TTTC0051U
+#   필수: CRDT_TYPE(신용유형)·LOAN_DT(대출일자) · 독스트링 "※ 모의투자는 사용 불가합니다."
+TR_BUY_CREDIT_REAL = "TTTC0052U"   # 실전 주식 신용 매수 주문 (모의투자 미지원)
+TR_SELL_CREDIT_REAL = "TTTC0051U"  # 실전 주식 신용 매도 주문 (모의투자 미지원)
 TR_BALANCE_REAL = "TTTC8434R"    # 실전 주식 잔고 조회
 TR_FILLS_REAL = "TTTC0081R"      # 실전 주식일별주문체결조회
 TR_PSBL_REAL = "TTTC8908R"       # 실전 주식매수가능금액조회
@@ -135,7 +142,25 @@ ALLOWED_TR_IDS = frozenset({
 REAL_QUOTE_TR_IDS = frozenset({TR_QUOTE_PRICE, TR_QUOTE_DAILY, TR_INVESTOR, TR_INDEX_DAILY,
                                TR_INDEX_PRICE, TR_MINUTE, TR_ORDERBOOK, TR_VI_STATUS})
 REAL_ALLOWED_TR_IDS = frozenset({TR_BUY_REAL, TR_SELL_REAL, TR_CANCEL_REAL, TR_BALANCE_REAL,
-                                 TR_FILLS_REAL, TR_PSBL_REAL}) | REAL_QUOTE_TR_IDS
+                                 TR_FILLS_REAL, TR_PSBL_REAL,
+                                 TR_BUY_CREDIT_REAL, TR_SELL_CREDIT_REAL}) | REAL_QUOTE_TR_IDS
+
+# ---------------------------------------------------------------- 결제구분(현금/신용/미수) — #9592
+VALID_FUND_TYPES = ("cash", "credit", "margin")
+DEFAULT_FUND_TYPE = "cash"
+CREDIT_ORDER_PATH = "/uapi/domestic-stock/v1/trading/order-credit"
+# 공식 order_credit.py 신용유형: [매수] 21 자기융자신규 · 23 유통융자신규 · 26 유통대주상환 · 28 자기대주상환
+#                         [매도] 22 유통대주신규 · 24 자기대주신규 · 25 자기융자상환 · 27 유통융자상환
+CREDIT_TYPES_BUY = ("21", "23", "26", "28")
+CREDIT_TYPES_SELL = ("22", "24", "25", "27")
+CREDIT_TYPE_BUY_DEFAULT = "21"    # 자기융자신규
+CREDIT_TYPE_SELL_DEFAULT = "25"   # 자기융자상환
+# 공식 문서(저장소 예제) 대조 완료 여부. 실계좌 실주문 검증은 아직 안 했다(첫 실전 신용 주문은 최소 수량으로 확인 필요).
+# False 로 바꾸면 신용 주문은 어떤 경우에도 전송되지 않는다(안전 게이트).
+KIS_CREDIT_TR_VERIFIED = True
+# 미수: 한국투자증권 공식 order_cash.py 독스트링 — "TTC0802U(현금매수) 사용하셔서 미수매수 가능합니다.
+#       단, 거래하시는 계좌가 증거금40%계좌로 신청이 되어있어야 가능합니다." → 별도 미수 TR 없이 현금매수 TR(TTTC0012U)로 전송한다.
+KIS_MARGIN_USES_CASH_TR = True
 
 # 지수 코드 (한투 업종 구분코드)
 INDEX_CODES = {"KOSPI": "0001", "KOSDAQ": "1001"}
@@ -1600,15 +1625,34 @@ class KisApi:
     # ---- 주문 (모의투자 전용 TR만) ------------------------------------
     # #2188: KIS 해시키(/uapi/hashkey)는 더 이상 사용하지 않는다(EGW00318) — 발급 호출·hashkey 헤더 없이 주문 전송.
     def order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str = "00",
-                   exchange: str = "KRX") -> dict:
+                   exchange: str = "KRX", fund_type: str = "cash",
+                   credit_type: str | None = None, loan_dt: str | None = None) -> dict:
         """side: buy/sell, dvsn: 00 지정가 / 01 시장가 (가격은 시장가일 때 0).
 
         모의(paper)는 VTTC0802U/VTTC0801U, 실전(real)은 TTTC0012U/TTTC0011U.
         exchange 는 KIS 주문 거래소 구분(EXCG_ID_DVSN_CD, 기본 "KRX"; "NXT" 등 확장용).
         호출부가 exchange 를 생략하면 기존과 100% 동일하게 KRX 로 전송한다.
+
+        fund_type(#9592 결제구분): "cash"(현금 · 기본값 · 기존과 완전히 동일) |
+          "credit"(신용 · 실전 전용 order-credit TR) | "margin"(미수 · 실전 전용, 현금매수 TR 그대로).
         """
         if side not in ("buy", "sell"):
             raise ValueError(side)
+        ft = str(fund_type or DEFAULT_FUND_TYPE).strip().lower() or DEFAULT_FUND_TYPE
+        if ft not in VALID_FUND_TYPES:
+            raise ValueError(
+                f"결제구분(fund_type)은 cash, credit, margin 중 하나여야 합니다: {fund_type!r}")
+        if ft == "credit":
+            return self._order_credit(side, code, qty, price, dvsn, exchange, credit_type, loan_dt)
+        if ft == "margin":
+            return self._order_margin(side, code, qty, price, dvsn, exchange)
+        return self._send_order_cash(side, code, qty, price, dvsn, exchange)
+
+    def _send_order_cash(self, side: str, code: str, qty: int, price: int, dvsn: str,
+                         exchange: str, fund_type: str = "cash") -> dict:
+        """현금주문(/uapi/domestic-stock/v1/trading/order-cash) 전송 — 기존 order_cash 본문 그대로.
+        fund_type 이 "margin" 일 때도 같은 TR·본문을 쓴다(공식 문서: 미수매수는 현금매수 TR로 가능).
+        """
         exch = str(exchange or "KRX").strip().upper() or "KRX"
         if self.mode == "real":
             tr_id = TR_BUY_REAL if side == "buy" else TR_SELL_REAL
@@ -1634,10 +1678,77 @@ class KisApi:
         c, m = self._msg(parsed)
         ok = status == 200 and isinstance(parsed, dict) and str(parsed.get("rt_cd")) == "0"
         out = (parsed or {}).get("output") or {} if isinstance(parsed, dict) else {}
+        res = {
+            "ok": ok, "http": status, "msg_cd": c, "msg1": m,
+            "odno": str(out.get("ODNO") or ""), "tr_id": tr_id,
+            "ord_orgno": str(out.get("KRX_FWDG_ORD_ORGNO") or ""),
+        }
+        if fund_type != "cash":
+            res["fund_type"] = fund_type
+        return res
+
+    def _order_margin(self, side: str, code: str, qty: int, price: int, dvsn: str,
+                      exchange: str) -> dict:
+        """미수(#9592) — 별도 TR 없음(공식 order_cash.py 문서: 현금매수 TR 사용 · 증거금 40% 계좌여야 미수 처리).
+
+        실전 전용 · 매수만 허용. 요청 본문은 현금주문과 완전히 같다(계좌 설정에 따라 증권사가 미수로 처리).
+        """
+        if self.mode != "real":
+            raise RuntimeError("미수 주문은 모의투자에서 지원되지 않습니다 (실전 계좌만 가능).")
+        if side != "buy":
+            raise ValueError("미수 주문은 매수만 가능합니다 (미수매수 — 매도는 현금·신용 매도만 선택할 수 있습니다).")
+        return self._send_order_cash(side, code, qty, price, dvsn, exchange, fund_type="margin")
+
+    def _order_credit(self, side: str, code: str, qty: int, price: int, dvsn: str,
+                      exchange: str, credit_type: str | None = None,
+                      loan_dt: str | None = None) -> dict:
+        """신용(#9592) — 공식 order-credit(실전 TTTC0052U 매수 / TTTC0051U 매도 · 모의투자 미지원).
+
+        · 실전 전용 · KIS_CREDIT_TR_VERIFIED 안전 게이트(실계좌 검증 전에는 False 로 차단 가능).
+        · CRDT_TYPE 기본: 매수 21(자기융자신규) / 매도 25(자기융자상환).
+        · LOAN_DT: 매수는 오늘 날짜, 매도(상환)는 대출일자(loan_dt) 필수 — 잔고 조회의 대출일자를 넣는다.
+        """
+        if self.mode != "real":
+            raise RuntimeError("신용 주문은 모의투자에서 지원되지 않습니다 (한국투자증권 신용주문 API 모의투자 미지원).")
+        if not KIS_CREDIT_TR_VERIFIED:
+            raise RuntimeError("신용 주문 TR 은 실계좌 검증 전이라 전송하지 않습니다 (KIS_CREDIT_TR_VERIFIED=False).")
+        exch = str(exchange or "KRX").strip().upper() or "KRX"
+        tr_id = TR_BUY_CREDIT_REAL if side == "buy" else TR_SELL_CREDIT_REAL
+        assert_real_tr(tr_id)
+        ct = str(credit_type or (CREDIT_TYPE_BUY_DEFAULT if side == "buy"
+                                 else CREDIT_TYPE_SELL_DEFAULT)).strip()
+        allowed = CREDIT_TYPES_BUY if side == "buy" else CREDIT_TYPES_SELL
+        if ct not in allowed:
+            raise ValueError(f"{side} 신용유형(credit_type)은 {', '.join(allowed)} 중 하나여야 합니다: {credit_type!r}")
+        if side == "buy":
+            ld = str(loan_dt or datetime.now().strftime("%Y%m%d")).strip()
+        else:
+            ld = str(loan_dt or "").strip()
+            if not ld:
+                raise ValueError("신용 매도(융자 상환)는 대출일자(loan_dt, YYYYMMDD)가 필요합니다 — 잔고의 대출일자를 확인해 주세요.")
+        if not re.fullmatch(r"\d{8}", ld):
+            raise ValueError(f"대출일자(loan_dt)는 YYYYMMDD 8자리여야 합니다: {loan_dt!r}")
+        body = {
+            "CANO": self.cano, "ACNT_PRDT_CD": self.prdt,
+            "PDNO": code, "CRDT_TYPE": ct, "LOAN_DT": ld,
+            "ORD_DVSN": dvsn, "ORD_QTY": str(int(qty)),
+            "ORD_UNPR": str(int(price) if dvsn == "00" else 0),
+            "EXCG_ID_DVSN_CD": exch,
+        }
+        headers = self._headers(tr_id)
+        # 주문 POST 는 실패해도 자동 재전송하지 않는다 (중복 주문 방지)
+        status, parsed = self._http(
+            "POST", CREDIT_ORDER_PATH,
+            headers=headers, body=body, tr_id=tr_id, retry=False,
+        )
+        c, m = self._msg(parsed)
+        ok = status == 200 and isinstance(parsed, dict) and str(parsed.get("rt_cd")) == "0"
+        out = (parsed or {}).get("output") or {} if isinstance(parsed, dict) else {}
         return {
             "ok": ok, "http": status, "msg_cd": c, "msg1": m,
             "odno": str(out.get("ODNO") or ""), "tr_id": tr_id,
             "ord_orgno": str(out.get("KRX_FWDG_ORD_ORGNO") or ""),
+            "fund_type": "credit", "credit_type": ct, "loan_dt": ld,
         }
 
     def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "",

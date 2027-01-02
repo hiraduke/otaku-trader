@@ -1439,7 +1439,7 @@ def t5_chart_order_lines():
               and "S.draft.price = px" not in js and "S.draft = {" not in js,
               "")
         check("#3517·#3525·#3731·#3965 원클릭 HTS — 호가 클릭(instant) 시 가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 POST /api/manual_order + 즉시 체결이면 클릭한 그 라인 유지 · 미체결 접수(가상 대기 포함)는 /api/my_orders 미체결 라인으로 연동 · 실전 confirm_real = true · 모의 confirm LIVE 전달",
-              "function oneClickSubmit(id)" in js and "if (instant) oneClickSubmit(d.id);" in js
+              "async function oneClickSubmit(id)" in js and "if (instant) oneClickSubmit(d.id);" in js
               and "if (m.instant) oneClickSubmit(m.d.id);" in js
               and "if (m === \"real\") payload.confirm_real = true;" in js
               and 'if (m === "live") payload.confirm = "LIVE";' in js
@@ -1603,10 +1603,10 @@ def t5_chart_order_lines():
               "")
         check("#3537 주문 성공 토스트 [취소] 버튼 + 주문 이력 계좌 구분 배지 — toast 동작 버튼(tst-act) · cancelRecentOrderApi(/api/order_cancel) · mordAcctTag(가상/모의/실전+끝4자리)",
               'className = "tst-act"' in src and "function cancelRecentOrderApi(m, code, odno)" in src
-              and "function toastOrderResult(m, side, nm, qty, type, px, code, odno, done)" in src
+              and "function toastOrderResult(m, side, nm, qty, type, px, code, odno, done, fundType)" in src
               and 'label: "취소"' in src and '/api/order_cancel' in src and "가상 연습 주문은 즉시 체결되어 취소할 미체결 주문이 없습니다." in src
               and "function mordAcctTag(o)" in src and 'mord-tag.cmode' in src and "+ mordAcctTag(o)" in src
-              and "toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true);" in src,
+              and "toastOrderResult(m, payload.side, nm, payload.qty, payload.type, tpx, payload.code, odno, true, payload.fund_type);" in src,
               "")
         check("#3588 하단 상태줄 — 실전 모드 '주문은 확인창 없이 즉시 전송됩니다.' · 옛 '주문·시작 전에 확인 팝업' 문구 제거 · 출처 한 줄 배지 CSS",
               "실전 계좌 모드 — 실제 자금이 주문됩니다. 주문은 확인창 없이 즉시 전송됩니다." in src

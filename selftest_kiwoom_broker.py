@@ -139,6 +139,8 @@ def t1_capabilities():
     check("미구현 기능 플래그 False(cttr/vi/호가비율/수급/지수)",
           not any((caps.supports_cttr, caps.supports_vi, caps.supports_orderbook_ratio,
                    caps.supports_investor, caps.supports_index)))
+    check("#9592 결제구분 capability — 신용 지원(kt10006/kt10007) · 미수 미지원(별도 미수 TR 없음)",
+          caps.supports_credit is True and caps.supports_margin is False)
     check("to_dict → from_dict 왕복 동일",
           ba.BrokerCapabilities.from_dict(caps.to_dict()) == caps)
     check("broker_adapter.KIWOOM_CAPABILITIES · KiwoomBrokerAdapter 지연 export",
@@ -538,6 +540,46 @@ def t8_place_order():
     check("실전 NXT 주문 — dmst_stex_tp=NXT 전달 · 종목코드는 6자리",
           tr_r.last("kt10000")["body"]["dmst_stex_tp"] == "NXT"
           and tr_r.last("kt10000")["body"]["stk_cd"] == "005930" and rr["ok"] is True)
+
+    # ---- 💳 #9592 결제구분(fund_type) — 기본 현금은 기존과 동일 · 신용 kt10006/kt10007 · 미수 미지원 ----
+    tr_r.on("kt10006", ok_resp({"ord_no": "0000706", "dmst_stex_tp": "KRX"}))
+    tr_r.on("kt10007", ok_resp({"ord_no": "0000707", "dmst_stex_tp": "KRX"}))
+    rc = ad_r.place_order("buy", "005930", 1, 70000, "00", fund_type="credit")
+    ccall = tr_r.last("kt10006")
+    check("#9592 키움 실전 신용 매수 — kt10006 · /api/dostk/crdordr · 공식 본문",
+          ccall["path"] == "/api/dostk/crdordr" and ccall["headers"].get("api-id") == "kt10006"
+          and ccall["body"] == {"dmst_stex_tp": "KRX", "stk_cd": "005930", "ord_qty": "1",
+                               "ord_uv": "70000", "trde_tp": "0", "cond_uv": ""}
+          and rc["ok"] is True and rc["tr_id"] == "kt10006" and rc["fund_type"] == "credit")
+    rc2 = ad_r.place_order("sell", "005930", 3, 71000, "00", fund_type="credit",
+                           credit_type="99", loan_dt="20261201")
+    ccall2 = tr_r.last("kt10007")
+    check("#9592 키움 실전 신용 매도 — kt10007 · crd_deal_tp=99 · crd_loan_dt 전달",
+          ccall2["path"] == "/api/dostk/crdordr" and ccall2["body"]["crd_deal_tp"] == "99"
+          and ccall2["body"]["crd_loan_dt"] == "20261201" and rc2["ok"] is True and rc2["tr_id"] == "kt10007")
+    try:
+        ad_r.place_order("sell", "005930", 1, 71000, "00", fund_type="credit", credit_type="77")
+        check("#9592 키움 신용거래구분 오류 거부", False)
+    except ValueError:
+        check("#9592 키움 신용거래구분 오류 거부", True)
+    # 모의 모드 신용 차단 · 미수는 실전/모의 모두 미지원
+    try:
+        ad.place_order("buy", "005930", 1, 70000, "00", fund_type="credit")
+        check("#9592 키움 모의 모드 신용 차단(BrokerNotSupportedError)", False)
+    except ba.BrokerNotSupportedError:
+        check("#9592 키움 모의 모드 신용 차단(BrokerNotSupportedError)", True)
+    for lbl, fn in (("실전 미수", lambda: ad_r.place_order("buy", "005930", 1, 70000, "00", fund_type="margin")),
+                    ("모의 미수", lambda: ad.place_order("buy", "005930", 1, 70000, "00", fund_type="margin"))):
+        try:
+            fn(); check(f"#9592 키움 {lbl} 미지원(BrokerNotSupportedError)", False)
+        except ba.BrokerNotSupportedError:
+            check(f"#9592 키움 {lbl} 미지원(BrokerNotSupportedError)", True)
+    # 기본 현금 호출은 fund_type 생략 시 예전과 동일(kt10000 · /api/dostk/ordr)
+    tr_r.on("kt10000", ok_resp({"ord_no": "0000708", "dmst_stex_tp": "KRX"}))
+    ad_r.place_order("buy", "005930", 1, 70000, "00")
+    check("#9592 키움 fund_type 생략(기본 현금) — 예전과 동일 kt10000/ordr",
+          tr_r.last("kt10000")["path"] == "/api/dostk/ordr"
+          and "fund_type" not in tr_r.last("kt10000")["body"])
 
 
 # ---------------------------------------------------------------- 9. 취소/정정

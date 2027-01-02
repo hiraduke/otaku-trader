@@ -186,6 +186,20 @@ body.col-dragging,body.col-dragging *{cursor:ns-resize!important;user-select:non
 .colq-selwrap.kind-sell.armed .colq-ocbtn{background:#1d3350;color:#fff}
 .colq-selwrap .colq-sel{flex:0 0 auto;width:24px;min-width:24px;max-width:24px;height:100%;padding:0;border:0;border-radius:0;background:#161d26 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23aeb8c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center/9px 5px;appearance:none;-webkit-appearance:none;-moz-appearance:none;color:transparent;font-size:12px;cursor:pointer}
 .colq-selwrap .colq-sel option{color:#e6ebf2;background:#12161b}
+/* 💳 #9592 결제구분 수동 선택(현금 기본 · 신용 · 미수) + 경고 배너·동의 체크박스 */
+.colq-fundwrap{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
+.colq-fund{flex:0 0 auto;height:26px;padding:0 2px;border:1px solid #33404f;border-radius:3px;background:#161d26;color:#c3cad4;font-size:12px;cursor:pointer}
+.colq-fund option{background:#12161b;color:#e6ebf2;font-size:12px}
+.colq-fundwrap.fund-warn .colq-fund{border-color:#b4544f;color:#ffb3ad;background:#2a1418}
+.colq-fund-note{font-size:12px;color:#ffb3ad;white-space:nowrap}
+.colq-fund-warn{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 8px;border-top:1px solid #6b3030;border-bottom:1px solid #6b3030;background:#2a1418;color:#ffd2cc;font-size:12px;line-height:1.35;flex:0 0 auto}
+.cfw-badge{font-weight:700;color:#ff9aa4;white-space:nowrap}
+.cfw-text{flex:1 1 320px;min-width:0}
+.cfw-ack{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer;color:#ffe2dd;font-weight:600}
+.cfw-loan{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#ffd2cc}
+.cfw-loan[hidden]{display:none!important}
+.cfw-loan input{width:84px;height:22px;padding:0 4px;border:1px solid #8a3f49;border-radius:3px;background:#12161b;color:#fff;font-size:12px}
+@media (max-width:680px){.colq-fund-warn{font-size:12px;gap:4px 6px}.cfw-ack{white-space:normal}}
 body.col-oc-armed #chart,body.col-oc-armed #chartBox{cursor:cell!important}
 /* #5943·#5944·#5945: 원클릭 모드 활성 중 마우스 커서 살짝 위 플로팅 라벨 — 13px 볼드 [매수 N주 · 가격 (±등락%)] / [매도 N주 · 가격 (±등락%)] */
 #chartOneClickTip{position:fixed;left:0;top:0;z-index:9998;display:none;pointer-events:none;padding:3px 8px;border-radius:4px;border:1px solid rgba(255,143,154,.9);background:rgba(15,20,27,.96);color:#ffe3e7;font-size:13px;font-weight:700!important;line-height:18px;white-space:nowrap;font-variant-numeric:tabular-nums;box-shadow:0 4px 14px rgba(0,0,0,.55);transform:translate(-50%,-100%)}
@@ -480,6 +494,7 @@ const ChartOrderLines = (function(){
       e.classList.remove("mode-dry", "mode-live", "mode-real");
       e.classList.add("mode-" + m);
     });
+    if (typeof syncFundUi === "function") { try { syncFundUi(); } catch(e){} }   /* 💳 #9592 모드 바뀌면 결제구분 UI 동기화(모의=신용·미수 비활성) */
     let acct = "";
     try { const info = (typeof ordExecInfo === "function") ? ordExecInfo() : null; if (info && info.acctTxt) acct = String(info.acctTxt); } catch(e){}
     const tip = "수동 주문 계좌: " + ACCT_TXT[m] + (acct ? " · " + acct : "")
@@ -2129,7 +2144,7 @@ const ChartOrderLines = (function(){
     return true;
   }
 
-  function submitDraft(id){
+  async function submitDraft(id){
     const d = draftById(id); if (!d) return;
     if (S.submitting[id]) return;               /* #5700 P0: [주문] 더블클릭 in-flight 중복 POST 차단 */
     if (blockSlOrder(d)) return;                 // #3782: 손절은 [주문] 버튼을 눌러도 절대 전송하지 않는다(계획선 유지)
@@ -2163,6 +2178,14 @@ const ChartOrderLines = (function(){
     if (m === "live") payload.confirm = "LIVE";
     /* #3828·#4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)과 진짜 에러만 doSubmit 응답에서 알린다 */
     S.submitting[id] = true;                    /* #5700 P0: 전송 중 중복 클릭·드래그 발주 차단 */
+    {   /* 💳 #9592 결제구분 가드 — 현금은 동기 통과, 실전 신용/미수만 확인 모달 대기 */
+      const _fg = applyFundToPayload(payload, m, side, nm, qty, price);
+      if (_fg !== true){
+        let _ok = false;
+        try { _ok = _fg ? (await _fg) : false; } catch(e){ _ok = false; }
+        if (!_ok){ delete S.submitting[id]; return; }
+      }
+    }
     d.needOrder = false;
     doSubmit(payload, nm, false, d.id).then(ok => {
       delete S.submitting[id];
@@ -2216,7 +2239,9 @@ const ChartOrderLines = (function(){
       } else if (acceptedPending && pm !== "dry"){
         /* #5700 P0: 모의·실전 미체결 접수 알림 — 체결 전까지 주문선은 '접수중'으로 화면에 유지된다 */
         const tag = (pm === "real") ? "실전" : "모의";
-        toast(tag + " 미체결 접수 완료 · " + (nm || (payload && payload.code) || "종목") + " "
+        const _ft = String((payload && payload.fund_type) || "cash");
+        const _fb = (_ft !== "cash" && typeof fundBadge === "function") ? (fundBadge(_ft) + " ") : "";
+        toast(_fb + tag + " 미체결 접수 완료 · " + (nm || (payload && payload.code) || "종목") + " "
               + sideTxt(normSide(payload && payload.side)) + " " + n(Math.floor(Number(payload && payload.qty) || 0))
               + "주 · 지정가 " + won(Math.round(Number(payload && payload.price) || 0)));
       }
@@ -2355,8 +2380,9 @@ const ChartOrderLines = (function(){
   /* #3517·#3532: 원클릭 HTS — 호가 가격을 클릭하면 그 가격에 바로 주문한다.
      가상 연습·모의·실전 3모드 모두 확인창 없이 즉시 전송(차트에 라인 즉시 생성 · 좌측에 수량·가격 표시 · 짧은 토스트).
      서버 확인값(모의 confirm:"LIVE" · 실전 confirm_real:true)은 그대로 전달한다. */
-  function oneClickSubmit(id){
+  async function oneClickSubmit(id){
     const d = draftById(id); if (!d) return;
+    if (S.submitting[id]) return;               /* 💳 #9592 전송 중 중복 원클릭 발주 차단 */
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)) return;
     let qty = Math.floor(Number(d.qty) || 0);
@@ -2383,12 +2409,22 @@ const ChartOrderLines = (function(){
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     /* #4152: 사전 토스트 없음 — 실제 체결(가상 즉시 체결)·진짜 에러만 doSubmit 응답에서 알린다 */
+    S.submitting[id] = true;                    /* 💳 #9592 전송 중 중복 원클릭 발주 차단 */
+    {   /* 💳 #9592 결제구분 가드 */
+      const _fg = applyFundToPayload(payload, m, side, nm, qty, price);
+      if (_fg !== true){
+        let _ok = false;
+        try { _ok = _fg ? (await _fg) : false; } catch(e){ _ok = false; }
+        if (!_ok){ delete S.submitting[id]; return; }
+      }
+    }
     /* #4100: 호가 클릭선(source:book)도 드롭다운선·미체결선과 똑같이 — 별도 [주문] 버튼 없이
        그 라인을 드래그해 놓는 순간(pointerup) 주문되도록 생성 시점부터 무장(needOrder=true).
        원클릭 주문은 지금 이 자리에서 바로 보내고, 전송 중에는 in-flight 가드로 중복 발송을 막은 뒤
        전송이 끝나고 라인이 남아 있으면(가상 유지 · 거부) 다시 무장한다. */
     d.needOrder = false;
     doSubmit(payload, nm, m === "dry", d.id).then(ok => {
+      delete S.submitting[id];
       const df = draftById(d.id);
       if (df) df.needOrder = true;
       if (df) saveDrafts();
@@ -2560,6 +2596,37 @@ const ChartOrderLines = (function(){
   }
 
   /* ---------- #3743·#3745·#3747·#3750·#4294·#4948: 차트 바로 위 1줄 툴바 (비율 드롭다운 + 매수·매도 수량·가능수량 + 매수·매도·익절·손절 드롭다운) ---------- */
+  function settleQuickFund(ft){
+    /* 💳 #9592 결제구분 — 기본 현금. 모의(live)에서 신용·미수는 모의투자 미지원으로 차단한다. */
+    ft = String(ft || "cash").toLowerCase();
+    if (["cash", "credit", "margin"].indexOf(ft) < 0) ft = "cash";
+    const m = curAcctMode();
+    if (m === "live" && ft !== "cash"){
+      toast("모의투자는 신용·미수 주문을 지원하지 않습니다.", true);
+      if (typeof syncFundUi === "function") { try { syncFundUi(); } catch(e){} }
+      return;
+    }
+    if (typeof setFundType === "function"){ setFundType(ft); return; }
+  }
+  function applyFundToPayload(payload, m, side, nm, qty, price){
+    /* 주문 전 결제구분 가드(공통 웹 헬퍼 우선) — 동의 미체크·모의 제한 시 차단, 실전 신용/미수는 [신용]/[미수] 배지 최종 확인.
+       현금(기본)·비실전은 true/false 를 동기 반환하고, 실전 신용/미수만 확인 모달 Promise<boolean> 을 돌려준다
+       (#5700 P0: 기본 현금 경로가 동기라야 [주문] 연타 시 in-flight 가드가 즉시 걸린다). */
+    let fg = {ok: true, fund_type: "cash"};
+    try { if (typeof fundOrderGuard === "function") fg = fundOrderGuard(m); } catch(e){ fg = {ok: true, fund_type: "cash"}; }
+    if (!fg || !fg.ok) return false;
+    if (fg.fund_type && fg.fund_type !== "cash"){
+      payload.fund_type = fg.fund_type; payload.fund_ack = true;
+      const ld = (typeof D === "function" ? D("fundLoanDt") : document.getElementById("fundLoanDt"));
+      const v = (ld && ld.value) ? String(ld.value).replace(/\D/g, "").slice(0, 8) : "";
+      if (fg.fund_type === "credit" && v) payload.loan_dt = v;
+      if (String(m || "").toLowerCase() === "real" && typeof fundRealFinalConfirm === "function"){
+        try { return Promise.resolve(fundRealFinalConfirm(m, fg.fund_type, side, nm, qty, price)).then(okc => okc === true); }
+        catch(e){ return false; }
+      }
+    }
+    return true;
+  }
   function ensureQuickBar(){
     let bar = D("chartQuickBar");
     if (bar) return bar;
@@ -2583,7 +2650,12 @@ const ChartOrderLines = (function(){
       + `</select>`
       + `<label class="colq-f" id="chartQuickValLbl" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다">수량`
       + `<input type="text" id="chartQuickVal" class="colq-inp" inputmode="numeric" autocomplete="off" spellcheck="false" value="10" aria-label="매수·매도 수량" title="매수·매도 수량 — 직접 입력하거나, 비율을 고른 뒤 매수·매도·익절·손절을 고르면 그 비율로 계산한 수량이 들어갑니다"></label>`
-      + `<span class="colq-avail buy" id="chartQuickAvailWrap" aria-label="매수·매도 가능수량" title="매수·매도 가능수량"><span class="colq-avail-lbl" id="chartQuickAvailLbl">매수 가능</span><b id="chartQuickAvail">—</b></span>`;
+      + `<span class="colq-avail buy" id="chartQuickAvailWrap" aria-label="매수·매도 가능수량" title="매수·매도 가능수량"><span class="colq-avail-lbl" id="chartQuickAvailLbl">매수 가능</span><b id="chartQuickAvail">—</b></span>`
+      /* 💳 #9592 결제구분 수동 선택 — 기본 현금 · 신용 · 미수(모의투자 미지원 시 비활성) */
+      + `<span class="colq-fundwrap" id="chartQuickFundWrap">`
+      + `<select id="chartQuickFund" class="colq-fund" aria-label="결제구분 — 현금(기본) · 신용 · 미수" title="결제구분 — 현금(기본) / 신용 / 미수">`
+      + `<option value="cash">현금</option><option value="credit">신용</option><option value="margin">미수</option></select>`
+      + `<span class="colq-fund-note" id="quickFundNote" style="display:none">모의투자 미지원</span></span>`;
     QUICK_KINDS.forEach(k => {
       const selHtml = `<select class="colq-sel kind-${k}" id="chartQuickSel_${k}" data-kind="${k}" aria-label="${QUICK_TXT[k]} 주문선 추가" title="${quickKindTitle(k)}"></select>`;
       /* #5942: 매수·매도는 라벨 버튼(클릭 → 원클릭 차트 주문 모드) + 바로 옆 화살표 드롭다운(기존 % 프리셋)으로 나눕니다.
@@ -2599,6 +2671,18 @@ const ChartOrderLines = (function(){
     h += `<span class="colq-hint" id="chartQuickHint" title="주문선을 위아래로 끌어 손을 떼는 순간 그 가격으로 주문합니다(가격 도달 자동 감시 없음 — 서버 도달 감시는 후속 예정). 익절은 조건부 예약주문이 아니라 지정가 매도 주문입니다. 손절은 계획선 표시 · 즉시 매도 차단(조건 감시 준비 중) — 주문을 보내지 않습니다.">드래그 시 주문 · 미체결 대기</span>`;
     bar.innerHTML = h;
     host.parentNode.insertBefore(bar, host);        // 차트 바로 위 1줄
+    /* 💳 #9592 경고 배너 + 동의 체크박스(신용·미수 선택 시에만 표시 · 기본 현금은 display:none 으로 높이 0) */
+    if (!D("chartFundWarn")){
+      const warn = document.createElement("div");
+      warn.id = "chartFundWarn"; warn.className = "colq-fund-warn";
+      warn.setAttribute("role", "alert"); warn.style.display = "none";
+      warn.innerHTML = `<span class="cfw-badge" id="fundWarnBadge">[신용]</span>`
+        + `<span class="cfw-text" id="fundWarnText"></span>`
+        + `<label class="cfw-ack" for="fundAckChk"><input type="checkbox" id="fundAckChk"> <span id="fundAckTxt">위 위험을 확인했으며 [신용] 주문에 동의합니다</span></label>`
+        + `<label class="cfw-loan" id="fundLoanWrap" hidden>대출일자(신용 매도) <input type="text" id="fundLoanDt" inputmode="numeric" maxlength="8" placeholder="YYYYMMDD"></label>`;
+      host.parentNode.insertBefore(warn, host);
+    }
+    if (typeof syncFundUi === "function") { try { syncFundUi(); } catch(e){} }
     return bar;
   }
 
@@ -2890,6 +2974,17 @@ const ChartOrderLines = (function(){
     if (m === "real") payload.confirm_real = true;
     if (m === "live") payload.confirm = "LIVE";
     d.needOrder = false;                          // 전송 중 중복 발송 방지(in-flight 가드)
+    {   /* 💳 #9592 결제구분 가드 — 실전 신용/미수는 확인 모달 대기(취소 시 다시 무장) */
+      const _fg = applyFundToPayload(payload, m, side, nm, qty, price);
+      if (_fg !== true){
+        let _ok = false;
+        try { _ok = _fg ? (await _fg) : false; } catch(e){ _ok = false; }
+        if (!_ok){
+          const df0 = draftById(id); if (df0) df0.needOrder = true; if (df0) saveDrafts();
+          return {ok: false, reason: "결제구분 확인 필요"};
+        }
+      }
+    }
     /* #4100: 전송이 끝난 뒤 라인이 남아 있으면(가상 유지 · 거부) 다시 무장 — 어느 주문선이든 드래그→떼면 즉시 주문 */
     const r = await doSubmit(payload, nm, m === "dry", d.id);
     const df = draftById(id);
@@ -2933,6 +3028,10 @@ const ChartOrderLines = (function(){
       }
       if (t.id === "chartQuickAcct"){             // #4242·#4243: 수동 주문 계좌 드롭다운 → 호가 주문 칸 즉시 동기화
         applyQuickAcct(t.value);
+        return;
+      }
+      if (t.id === "chartQuickFund"){            // 💳 #9592 결제구분 수동 선택(현금/신용/미수)
+        settleQuickFund(t.value);
         return;
       }
       if (t.id === "chartQuickPct"){

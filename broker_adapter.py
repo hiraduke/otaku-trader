@@ -31,6 +31,11 @@ DEFAULT_EXCHANGE = "KRX"
 # KIS EXCG_ID_DVSN_CD 등 증권사 거래소 구분의 표준 표기. (KRX: 정규, NXT: 넥스트레이드, SOR: 최선주문라우팅)
 VALID_EXCHANGES = ("KRX", "NXT", "SOR")
 
+# 결제구분(수동 선택) — 현금(기본값) / 신용 / 미수. 기본값은 항상 현금이며 기존 호출과 100% 동일하다.
+DEFAULT_FUND_TYPE = "cash"
+VALID_FUND_TYPES = ("cash", "credit", "margin")
+FUND_TYPE_LABELS = {"cash": "현금", "credit": "신용", "margin": "미수"}
+
 
 # ---------------------------------------------------------------- 표준 오류
 class BrokerError(RuntimeError):
@@ -108,6 +113,14 @@ def normalize_exchange(exchange: str | None) -> str:
     return ex
 
 
+def normalize_fund_type(fund_type: str | None) -> str:
+    """결제구분을 표준 소문자(cash/credit/margin)로 정규화한다. 빈 값은 기본 현금(cash)."""
+    ft = str(fund_type or DEFAULT_FUND_TYPE).strip().lower() or DEFAULT_FUND_TYPE
+    if ft not in VALID_FUND_TYPES:
+        raise ValueError(f"지원하지 않는 결제구분입니다: {fund_type!r} (허용: {', '.join(VALID_FUND_TYPES)})")
+    return ft
+
+
 # ---------------------------------------------------------------- capability 메타
 @dataclass(frozen=True)
 class BrokerCapabilities:
@@ -123,6 +136,8 @@ class BrokerCapabilities:
     supports_vi: bool = False              # VI 현황(변동성완화장치) 제공
     supports_orderbook_ratio: bool = False  # 호가잔량비 실값 제공
     supports_modify: bool = False          # 주문 정정 지원
+    supports_credit: bool = False          # 신용 주문 지원(주로 실전 전용·모의투자 미지원)
+    supports_margin: bool = False          # 미수 주문 지원(증권사·계좌 설정에 따름)
     supports_investor: bool = False        # 외국인·기관 수급 제공
     supports_index: bool = False           # 업종지수 시세 제공
     max_rps_rest: float = 0.0              # 조회 REST 초당 최대 호출 수(0 = 미지정)
@@ -135,7 +150,8 @@ class BrokerCapabilities:
             raise ValueError("BrokerCapabilities.broker_id 는 비어 있지 않은 문자열이어야 합니다.")
         for name in ("supports_rest", "supports_ws", "supports_nxt", "supports_mock",
                      "supports_cttr", "supports_vi", "supports_orderbook_ratio",
-                     "supports_modify", "supports_investor", "supports_index"):
+                     "supports_modify", "supports_credit", "supports_margin",
+                     "supports_investor", "supports_index"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"BrokerCapabilities.{name} 는 bool 이어야 합니다.")
         for name in ("max_rps_rest", "max_rps_order", "max_ws_symbols", "rate_limit_sec"):
@@ -178,6 +194,10 @@ KIS_CAPABILITIES = BrokerCapabilities(
     supports_vi=True,
     supports_orderbook_ratio=True,
     supports_modify=True,
+    # 신용: 공식 저장소 order-credit(실전 TTTC0052U/TTTC0051U · 모의투자 미지원) 근거.
+    # 미수: 별도 TR 없이 현금매수 TR(TTTC0012U)로 전송(공식 order_cash 문서 — 계좌가 증거금 40% 계좌여야 함).
+    supports_credit=True,
+    supports_margin=True,
     supports_investor=True,
     supports_index=True,
     max_rps_rest=5.0,
@@ -222,7 +242,7 @@ class BrokerAdapter(ABC):
     # ---- 주문 ----------------------------------------------------------
     @abstractmethod
     def place_order(self, side: str, code: str, qty: int, price: int, dvsn: str = "00",
-                    exchange: str = DEFAULT_EXCHANGE) -> OrderResultDict:
+                    exchange: str = DEFAULT_EXCHANGE, fund_type: str = DEFAULT_FUND_TYPE) -> OrderResultDict:
         ...
 
     @abstractmethod
@@ -319,9 +339,19 @@ class KisBrokerAdapter(BrokerAdapter):
 
     # ---- 주문 ----------------------------------------------------------
     def place_order(self, side: str, code: str, qty: int, price: int, dvsn: str = "00",
-                    exchange: str = DEFAULT_EXCHANGE) -> dict:
+                    exchange: str = DEFAULT_EXCHANGE, fund_type: str = DEFAULT_FUND_TYPE,
+                    credit_type: str | None = None, loan_dt: str | None = None) -> dict:
+        """주문 위임. fund_type 기본값 현금(cash)은 기존 호출과 100% 동일하게 위임한다.
+
+        fund_type 이 credit/margin 일 때만 KisApi.order_cash 에 fund_type·credit_type·loan_dt 를 함께 넘긴다
+        (현금 호출은 예전과 같은 인자 형태 그대로 — 구형 KisApi 호환 유지).
+        """
         ex = normalize_exchange(exchange)
-        return self._api.order_cash(side, code, qty, price, dvsn, exchange=ex)
+        ft = normalize_fund_type(fund_type)
+        if ft == "cash":
+            return self._api.order_cash(side, code, qty, price, dvsn, exchange=ex)
+        return self._api.order_cash(side, code, qty, price, dvsn, exchange=ex,
+                                    fund_type=ft, credit_type=credit_type, loan_dt=loan_dt)
 
     def cancel_order(self, code: str, odno: str, qty: int = 0, ord_orgno: str = "",
                      exchange: str = DEFAULT_EXCHANGE) -> dict:
@@ -460,6 +490,10 @@ __all__ = [
     "DEFAULT_EXCHANGE",
     "VALID_EXCHANGES",
     "normalize_exchange",
+    "DEFAULT_FUND_TYPE",
+    "VALID_FUND_TYPES",
+    "FUND_TYPE_LABELS",
+    "normalize_fund_type",
     "BrokerError",
     "BrokerNotSupportedError",
     "UnsupportedBrokerError",

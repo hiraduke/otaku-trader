@@ -109,7 +109,14 @@ class FakeKisApi:
         self.calls.append(("psbl_order", code, price, dvsn))
         return {"code": code, "cash": 1000000, "max_qty": 14, "total": 1000000, "price": price, "tr_id": "VTTC8908R"}
 
-    def order_cash(self, side, code, qty, price, dvsn="00", exchange="KRX"):
+    def order_cash(self, side, code, qty, price, dvsn="00", exchange="KRX",
+                   fund_type="cash", credit_type=None, loan_dt=None):
+        if fund_type != "cash":
+            self.calls.append(("order_cash_fund", side, code, qty, price, dvsn, exchange,
+                               fund_type, credit_type, loan_dt))
+            return {"ok": True, "http": 200, "msg_cd": "", "msg1": "", "odno": "0000111133",
+                    "tr_id": ("TTTC0052U" if side == "buy" else "TTTC0051U"),
+                    "ord_orgno": "00950", "exchange": exchange, "fund_type": fund_type}
         self.calls.append(("order_cash", side, code, qty, price, dvsn, exchange))
         return {"ok": True, "http": 200, "msg_cd": "", "msg1": "", "odno": "0000111122",
                 "tr_id": "VTTC0802U", "ord_orgno": "00950", "exchange": exchange}
@@ -133,9 +140,11 @@ def t1_capabilities():
     check("KIS capability 제한 메타(WS 41종목 · REST/주문 rps)",
           caps.max_ws_symbols == 41 and caps.max_rps_rest == 5.0 and caps.max_rps_order == 1.0)
     d = caps.to_dict()
-    check("to_dict 직렬화(JSON 가능) · 필드 16개",
-          isinstance(d, dict) and len(d) == 16 and json.loads(json.dumps(d)) == d,
+    check("to_dict 직렬화(JSON 가능) · 필드 18개",
+          isinstance(d, dict) and len(d) == 18 and json.loads(json.dumps(d)) == d,
           f"fields={len(d)}")
+    check("KIS capability 결제구분(신용·미수) 지원 플래그",
+          caps.supports_credit is True and caps.supports_margin is True)
     check("to_dict → from_dict 왕복 동일",
           ba.BrokerCapabilities.from_dict(d) == caps)
     check("from_dict 는 원본과 분리된 새 객체", ba.BrokerCapabilities.from_dict(d) is not caps)
@@ -166,6 +175,16 @@ def t1_capabilities():
         check("미지원 exchange 거부", False)
     except ValueError:
         check("미지원 exchange 거부", True)
+
+    check("#9592 fund_type 정규화 — 빈값/기본은 cash(현금) · 대소문자/공백 · credit/margin",
+          ba.normalize_fund_type(None) == "cash" and ba.normalize_fund_type("") == "cash"
+          and ba.normalize_fund_type("cash") == "cash" and ba.normalize_fund_type(" CREDIT ") == "credit"
+          and ba.normalize_fund_type("Margin") == "margin")
+    try:
+        ba.normalize_fund_type("loan")
+        check("#9592 미지원 fund_type 거부", False)
+    except ValueError:
+        check("#9592 미지원 fund_type 거부", True)
 
 
 def t2_contract():
@@ -243,6 +262,24 @@ def t3_delegation():
           fake.calls[-1] == ("order_cash", "sell", "005930", 2, 71000, "01", "NXT"))
     ad.place_order("buy", "005930", 1, 70000, "00", exchange=" nxt ")
     check("place_order exchange 소문자·공백 정규화", fake.calls[-1][-1] == "NXT")
+    # #9592 결제구분 — 기본 cash 는 기존과 같은 인자 형태(주문_cash 7-tuple), credit/margin 만 fund 인자 추가
+    r3 = ad.place_order("buy", "005930", 1, 70000, "00", exchange="KRX", fund_type="credit",
+                        credit_type="21", loan_dt="20270102")
+    check("#9592 place_order fund_type=credit — fund 인자로 위임 · 기본값과 분리",
+          fake.calls[-1] == ("order_cash_fund", "buy", "005930", 1, 70000, "00", "KRX",
+                              "credit", "21", "20270102") and r3["fund_type"] == "credit")
+    r4 = ad.place_order("buy", "005930", 1, 70000, "00", fund_type="margin")
+    check("#9592 place_order fund_type=margin 위임(현금 인자 형태 유지 · fund_type 추가)",
+          fake.calls[-1][0] == "order_cash_fund" and fake.calls[-1][7] == "margin"
+          and r4["fund_type"] == "margin")
+    try:
+        ad.place_order("buy", "005930", 1, 70000, "00", fund_type="foo")
+        check("#9592 place_order 잘못된 fund_type 거부", False)
+    except ValueError:
+        check("#9592 place_order 잘못된 fund_type 거부", True)
+    ad.place_order("buy", "005930", 1, 70000, "00")
+    check("#9592 place_order fund_type 생략(기본 현금) — 예전과 동일 호출",
+          fake.calls[-1] == ("order_cash", "buy", "005930", 1, 70000, "00", "KRX"))
 
     c = ad.cancel_order("005930", "0000111122", 1, "00950")
     check("cancel_order 기본 exchange=KRX 전달 · 반환 유지",
@@ -389,11 +426,87 @@ def t5_kis_api_exchange_param():
     real.order_cash("buy", "005930", 1, 70000, "00", exchange="NXT")
     check("실전 KisApi order_cash exchange=NXT 반영", seen[-1]["body"]["EXCG_ID_DVSN_CD"] == "NXT")
 
+    # ---- 💳 #9592 결제구분: 현금(기본) 100% 동일 · 신용/미수 분리 + 모의투자 차단 ----
+    real.order_cash("buy", "005930", 1, 70000, "00")
+    cash_body = dict(seen[-1]["body"]); cash_path = seen[-1]["path"]; cash_tr = seen[-1]["tr_id"]
+    real.order_cash("buy", "005930", 1, 70000, "00", fund_type="cash")
+    check("#9592 fund_type=cash 명시 — 기본 호출과 본문·경로·TR 100% 동일(retry=False)",
+          seen[-1]["body"] == cash_body and seen[-1]["path"] == cash_path
+          and seen[-1]["tr_id"] == cash_tr and seen[-1]["retry"] is False)
+    rc = real.order_cash("buy", "005930", 1, 70000, "00", fund_type="credit")
+    check("#9592 실전 신용 매수 — order-credit · TR TTTC0052U · CRDT_TYPE=21 · LOAN_DT=오늘 · retry=False",
+          seen[-1]["path"] == "/uapi/domestic-stock/v1/trading/order-credit"
+          and seen[-1]["tr_id"] == "TTTC0052U" and seen[-1]["retry"] is False
+          and seen[-1]["body"]["CRDT_TYPE"] == "21"
+          and len(str(seen[-1]["body"]["LOAN_DT"])) == 8 and str(seen[-1]["body"]["LOAN_DT"]).isdigit()
+          and seen[-1]["body"]["ORD_QTY"] == "1" and seen[-1]["body"]["ORD_UNPR"] == "70000"
+          and seen[-1]["body"]["EXCG_ID_DVSN_CD"] == "KRX"
+          and rc["ok"] is True and rc["tr_id"] == "TTTC0052U" and rc["fund_type"] == "credit"
+          and rc["credit_type"] == "21")
+    rc2 = real.order_cash("sell", "005930", 2, 71000, "00", fund_type="credit",
+                          credit_type="27", loan_dt="20261201")
+    check("#9592 실전 신용 매도(상환) — TR TTTC0051U · CRDT_TYPE=27 · LOAN_DT=지정 대출일",
+          seen[-1]["tr_id"] == "TTTC0051U" and seen[-1]["body"]["CRDT_TYPE"] == "27"
+          and seen[-1]["body"]["LOAN_DT"] == "20261201" and rc2["ok"] is True)
+    # 신용 매도: 대출일자 없음 · 방향과 맞지 않는 신용유형 거부
+    for label, call in (
+        ("신용 매도 loan_dt 없음", lambda: real.order_cash("sell", "005930", 1, 71000, "00", fund_type="credit")),
+        ("신용 매수에 매도 유형(27)", lambda: real.order_cash("buy", "005930", 1, 70000, "00", fund_type="credit", credit_type="27")),
+        ("신용 대출일자 형식 오류", lambda: real.order_cash("sell", "005930", 1, 71000, "00", fund_type="credit", loan_dt="2026-12-01")),
+    ):
+        try:
+            call(); check(f"#9592 입력 검증 — {label}", False)
+        except ValueError:
+            check(f"#9592 입력 검증 — {label}", True)
+    # 미수: 실전 매수 — 현금매수 TR 그대로(order-cash · TTTC0012U) + fund_type 표기 · 매도는 거부
+    n_cash = len(seen)
+    rm = real.order_cash("buy", "005930", 1, 70000, "00", fund_type="margin")
+    check("#9592 실전 미수 매수 — 공식 문서대로 현금매수 TR(TTTC0012U · order-cash) 그대로 · fund_type=margin",
+          len(seen) == n_cash + 1 and seen[-1]["tr_id"] == "TTTC0012U"
+          and seen[-1]["path"].endswith("/trading/order-cash") and seen[-1]["body"] == cash_body
+          and rm["ok"] is True and rm["fund_type"] == "margin" and rm["tr_id"] == "TTTC0012U")
+    try:
+        real.order_cash("sell", "005930", 1, 71000, "00", fund_type="margin")
+        check("#9592 미수 매도 거부(매수만)", False)
+    except ValueError:
+        check("#9592 미수 매도 거부(매수만)", True)
+    # 모의투자(paper)는 신용·미수 모두 전송 전 차단
+    n_seen = len(seen)
+    for label, call in (
+        ("모의 신용", lambda: api.order_cash("buy", "005930", 1, 70000, "00", fund_type="credit")),
+        ("모의 미수", lambda: api.order_cash("buy", "005930", 1, 70000, "00", fund_type="margin")),
+    ):
+        try:
+            call(); check(f"#9592 모의투자 차단 — {label}", False)
+        except RuntimeError as e:
+            check(f"#9592 모의투자 차단 — {label}", "모의투자" in str(e) and len(seen) == n_seen)
+    try:
+        api.order_cash("buy", "005930", 1, 70000, "00", fund_type="loan")
+        check("#9592 알 수 없는 fund_type 거부", False)
+    except ValueError:
+        check("#9592 알 수 없는 fund_type 거부", True)
+    # 안전 게이트 — KIS_CREDIT_TR_VERIFIED=False 면 실전 신용도 차단(전송 0건)
+    kbmod = kb
+    prev_flag = kbmod.KIS_CREDIT_TR_VERIFIED
+    try:
+        kbmod.KIS_CREDIT_TR_VERIFIED = False
+        n_seen2 = len(seen)
+        try:
+            real.order_cash("buy", "005930", 1, 70000, "00", fund_type="credit")
+            check("#9592 KIS_CREDIT_TR_VERIFIED=False 안전 게이트 차단", False)
+        except RuntimeError:
+            check("#9592 KIS_CREDIT_TR_VERIFIED=False 안전 게이트 차단(전송 0건)", len(seen) == n_seen2)
+    finally:
+        kbmod.KIS_CREDIT_TR_VERIFIED = prev_flag
+
     # 어댑터가 실제 KisApi 를 감쌀 때도 같은 경로로 위임된다
     real_ad = kb_mod_adapter().KisBrokerAdapter(real)
     real_ad.place_order("buy", "005930", 1, 70000, "00", exchange="NXT")
     check("KisBrokerAdapter(실제 KisApi) → place_order exchange=NXT 본문 전달",
           seen[-1]["body"]["EXCG_ID_DVSN_CD"] == "NXT" and seen[-1]["tr_id"] == "TTTC0012U")
+    real_ad.place_order("buy", "005930", 1, 70000, "00", fund_type="credit")
+    check("#9592 KisBrokerAdapter(실제 KisApi) → 실전 신용 주문 order-credit TTTC0052U 전달",
+          seen[-1]["path"].endswith("/trading/order-credit") and seen[-1]["tr_id"] == "TTTC0052U")
 
 
 def kb_mod_adapter():

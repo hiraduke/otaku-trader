@@ -5270,6 +5270,147 @@ def t_pr221_kiwoom_settings_ui(run_dir):
         shutil.rmtree(auth_run, ignore_errors=True)
 
 
+def t_pr9592_결제구분():
+    print("\n[34] 💳 #9592 수동 결제구분(현금·신용·미수) — 기본 현금 유지 · 모의 차단 · 동의 체크 · 실전 [신용]/[미수]")
+    src = open(DASH, encoding="utf-8").read()
+    chart_src = open(os.path.join(HERE, "chart_order_lines.py"), encoding="utf-8").read()
+    kis_src = open(os.path.join(HERE, "kis_bot.py"), encoding="utf-8").read()
+    # ---- 정적: UI 컨트롤·경고 배너·동의 체크박스·배지·모의 미지원 안내 ----
+    check("#9592 정적 UI — 빠른주문 결제구분 select(#chartQuickFund · 현금/신용/미수 · 기본 현금) + 호가패널 #ordFund"
+          " + 경고 배너(#chartFundWarn · #fundWarnBadge · #fundAckChk 동의 체크박스) + 모의투자 미지원 안내",
+          'id="chartQuickFund"' in chart_src and '<option value="cash">현금</option><option value="credit">신용</option><option value="margin">미수</option>' in chart_src
+          and 'warn.id = "chartFundWarn"' in chart_src and 'id="fundAckChk"' in chart_src
+          and 'id="fundWarnBadge"' in chart_src and '모의투자 미지원' in chart_src
+          and 'id="ordFund"' in src and 'data-fund="cash"' in src and 'data-fund="credit"' in src
+          and 'data-fund="margin"' in src and 'id="ordFundNote"' in src)
+    check("#9592 정적 JS — 결제구분 기본 현금 · 모의(live) 차단 가드 · 동의 미체크 차단 · 실전 [신용]/[미수] 최종 확인 모달 배지",
+          'const ORD = {side:"buy", type:"market", code:"", fundType:"cash", fundAck:false};' in src
+          and 'function fundOrderGuard(' in src and 'function fundRealFinalConfirm(' in src
+          and 'function syncFundUi(' in src and 'function setFundType(' in src
+          and '"[신용]"' in src and '"[미수]"' in src
+          and "모의투자는 신용·미수 주문을 지원하지 않습니다." in src
+          and "신용·미수 주문은 경고 확인 동의(체크)를 해야 전송할 수 있습니다." in src
+          and 'payload.fund_type = fg.fund_type; payload.fund_ack = true;' in src
+          and 'payload.fund_type = fg.fund_type; payload.fund_ack = true;' in chart_src
+          and 'fundRealFinalConfirm(m, fg.fund_type' in chart_src)
+    check("#9592 정적 서버 — ManualTrader fund_type 검증·모의투자 400·동의 체크 필수·kis_bot 공식 신용 TR(order-credit TTTC0052U/0051U) + 안전 게이트",
+          'def normalize_fund_type(' in src and '모의투자는 신용·미수 주문을 지원하지 않습니다' in src
+          and '신용·미수 주문은 경고 확인에 동의(체크)해야 전송할 수 있습니다.' in src
+          and 'def fund_type_badge(' in src
+          and 'TR_BUY_CREDIT_REAL = "TTTC0052U"' in kis_src and 'TR_SELL_CREDIT_REAL = "TTTC0051U"' in kis_src
+          and 'CREDIT_ORDER_PATH = "/uapi/domestic-stock/v1/trading/order-credit"' in kis_src
+          and 'KIS_CREDIT_TR_VERIFIED = True' in kis_src)
+    # ---- API: 잘못된 결제구분 · 가상(현금 기본 ↔ 신용/미수 경고·동의) ----
+    st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1, "fund_type": "loan"})
+    check("#9592 잘못된 fund_type 은 400", st == 400 and "결제구분" in (r.get("error") or ""), f"{st} {str(r.get('error'))[:80]}")
+    st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1, "fund_type": "credit"})
+    check("#9592 가상 신용 — 동의(fund_ack) 미체크면 400 차단",
+          st == 400 and "동의" in (r.get("error") or ""), f"{st} {str(r.get('error'))[:100]}")
+    st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1,
+                                          "fund_type": "margin"})
+    check("#9592 가상 미수 — 동의(fund_ack) 미체크면 400 차단",
+          st == 400 and "동의" in (r.get("error") or ""), f"{st} {str(r.get('error'))[:100]}")
+    st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1,
+                                          "fund_type": "credit", "fund_ack": True})
+    check("#9592 가상 신용 + 동의 체크 200 — [신용] 배지 문구·fund_type=credit·원장 사유에 [신용]",
+          st == 200 and r.get("ok") and r.get("fund_type") == "credit"
+          and (r.get("message") or "").startswith("[신용] 가상 연습 매수")
+          and "[신용]" in ((r.get("fill") or {}).get("reason") or ""),
+          f"{st} {str(r.get('message'))[:120]} / {str((r.get('fill') or {}).get('reason'))[:80]} / {str(r)[:160]}")
+    st, r, _ = post("/api/manual_order", {"mode": "dry", "code": "005930", "side": "buy", "qty": 1,
+                                          "fund_type": "margin", "fund_ack": True})
+    check("#9592 가상 미수 + 동의 체크 200 — [미수] 배지 문구·fund_type=margin",
+          st == 200 and r.get("ok") and r.get("fund_type") == "margin"
+          and (r.get("message") or "").startswith("[미수] 가상 연습 매수"),
+          f"{st} {str(r.get('message'))[:120]} / {str(r)[:160]}")
+    # ---- API: 모의(live) 신용·미수 — 백엔드 400 거절 + 모의서버 주문 0건 ----
+    stt0, mock0, _ = http_url(MOCK_BASE + "/__mock/state")
+    n_orders0 = len(mock0.get("orders") or [])
+    for ft in ("credit", "margin"):
+        st, r, _ = post("/api/manual_order", {"mode": "live", "code": CODE, "side": "buy", "qty": 1,
+                                              "confirm": "LIVE", "fund_type": ft, "fund_ack": True})
+        check(f"#9592 모의투자 {ft} 주문은 백엔드 400 거절(모의투자 미지원)",
+              st == 400 and "모의투자는 신용·미수 주문을 지원하지 않습니다" in (r.get("error") or ""),
+              f"{st} {str(r.get('error'))[:100]}")
+    stt1, mock1, _ = http_url(MOCK_BASE + "/__mock/state")
+    check("#9592 모의투자 신용·미수 거절 시 모의서버로 주문이 나가지 않음(주문 0건 추가)",
+          len(mock1.get("orders") or []) == n_orders0,
+          f"{n_orders0} -> {len(mock1.get('orders') or [])}")
+    # ---- API: 실전 신용 — confirm_real·fund_ack 필수, 공식 order-credit TR/파라미터 ----
+    # 실전 매도 사전 검사(보유 수량) 통과용 — 실전 원장에 보유 종목을 세팅한다(수동 매도 주문 검증용)
+    sys.path.insert(0, HERE)
+    import kis_bot as _kb9592
+    _st9592 = _kb9592.Store(os.path.join(WORK, "run", "trades_real.db"))
+    _st9592.save_position({"code": CODE, "name": "해성에어로보틱스", "qty": 50, "avg_price": 10480.0,
+                           "opened_date": TD, "peak_close": 11300.0, "stop_px": 10060,
+                           "ladder_done": "[0]", "status": "OPEN", "updated_at": "2026-12-16T15:21:00",
+                           "peak_price": 11400.0, "low_price": 10200.0, "add_count": 1})
+    _st9592.conn.close()
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                          "type": "limit", "price": 1000, "fund_type": "credit", "fund_ack": True})
+    check("#9592 실전 신용 — confirm_real 없으면 400", st == 400 and "실전" in (r.get("error") or ""),
+          f"{st} {str(r.get('error'))[:80]}")
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                          "type": "limit", "price": 1000, "confirm_real": True, "fund_type": "credit"})
+    check("#9592 실전 신용 — 동의(fund_ack) 미체크면 400", st == 400 and "동의" in (r.get("error") or ""),
+          f"{st} {str(r.get('error'))[:80]}")
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                          "type": "limit", "price": 1000, "confirm_real": True,
+                                          "fund_type": "credit", "fund_ack": True})
+    ok = check("#9592 실전 신용 매수 200 — TR TTTC0052U · [신용] 배지 · fund_type=credit",
+               st == 200 and r.get("ok") and (r.get("order") or {}).get("tr_id") == "TTTC0052U"
+               and r.get("fund_type") == "credit" and (r.get("message") or "").startswith("[신용] 실전 주문"),
+               f"{st} {str(r.get('error') or r.get('message'))[:120]}")
+    stt2, mock2, _ = http_url(MOCK_BASE + "/__mock/state")
+    calls2 = [c for c in (mock2.get("calls") or []) if c.get("p") == "order-credit"]
+    last2 = calls2[-1] if calls2 else {}
+    body2 = last2.get("body") or {}
+    check("#9592 모의서버 order-credit 수신 — TR TTTC0052U · CRDT_TYPE=21 · LOAN_DT=8자리 · EXCG · retry 없음(1회)",
+          ok and len(calls2) >= 1 and last2.get("tr_id") == "TTTC0052U"
+          and body2.get("CRDT_TYPE") == "21" and len(str(body2.get("LOAN_DT") or "")) == 8
+          and str(body2.get("LOAN_DT") or "").isdigit() and body2.get("PDNO") == CODE
+          and body2.get("ORD_DVSN") == "00" and body2.get("ORD_QTY") == "1"
+          and body2.get("EXCG_ID_DVSN_CD") == "KRX" and body2.get("ACNT_PRDT_CD")
+          and "SLL_TYPE" not in body2,
+          str({k: body2.get(k) for k in ("CRDT_TYPE", "LOAN_DT", "PDNO", "ORD_DVSN", "ORD_QTY", "EXCG_ID_DVSN_CD")})[:220])
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "sell", "qty": 1,
+                                          "type": "limit", "price": 100000, "confirm_real": True,
+                                          "fund_type": "credit", "fund_ack": True})
+    check("#9592 실전 신용 매도 — 대출일자(loan_dt) 없으면 400 안내",
+          st == 400 and "대출일자" in (r.get("error") or ""), f"{st} {str(r.get('error'))[:100]}")
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "sell", "qty": 1,
+                                          "type": "limit", "price": 100000, "confirm_real": True,
+                                          "fund_type": "credit", "fund_ack": True,
+                                          "credit_type": "27", "loan_dt": "20261201"})
+    stt3, mock3, _ = http_url(MOCK_BASE + "/__mock/state")
+    calls3 = [c for c in (mock3.get("calls") or []) if c.get("p") == "order-credit"]
+    last3 = (calls3[-1].get("body") or {}) if calls3 else {}
+    check("#9592 실전 신용 매도(상환) 200 — TR TTTC0051U · CRDT_TYPE=27 · LOAN_DT=20261201",
+          st == 200 and r.get("ok") and (r.get("order") or {}).get("tr_id") == "TTTC0051U"
+          and last3.get("CRDT_TYPE") == "27" and last3.get("LOAN_DT") == "20261201",
+          f"{st} {str(r.get('error') or last3)[:140]}")
+    # ---- API: 실전 미수 — 현금매수 TR 그대로(TTTC0012U) · 매수만 · [미수] 배지 ----
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                          "type": "limit", "price": 1000, "confirm_real": True,
+                                          "fund_type": "margin", "fund_ack": True})
+    check("#9592 실전 미수 매수 200 — 현금매수 TR TTTC0012U 그대로 · [미수] 배지 · fund_type=margin",
+          st == 200 and r.get("ok") and (r.get("order") or {}).get("tr_id") == "TTTC0012U"
+          and r.get("fund_type") == "margin" and (r.get("message") or "").startswith("[미수] 실전 주문"),
+          f"{st} {str(r.get('error') or r.get('message'))[:120]}")
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "sell", "qty": 1,
+                                          "type": "limit", "price": 100000, "confirm_real": True,
+                                          "fund_type": "margin", "fund_ack": True})
+    check("#9592 실전 미수 매도는 400 거부(미수는 매수만)",
+          st == 400 and "매수만" in (r.get("error") or ""), f"{st} {str(r.get('error'))[:100]}")
+    # 기본값(현금)은 결제구분 없이도 기존과 동일하게 실전 주문 성공 — t10 에서 확인된 TTTC0012U 경로를 다시 점검
+    st, r, _ = post("/api/manual_order", {"mode": "real", "code": CODE, "side": "buy", "qty": 1,
+                                          "type": "limit", "price": 1000, "confirm_real": True})
+    check("#9592 결제구분 생략(기본 현금) 실전 주문 — 200 · TTTC0012U · fund_type 미표기(기존 동작 유지)",
+          st == 200 and r.get("ok") and (r.get("order") or {}).get("tr_id") == "TTTC0012U"
+          and "fund_type" not in r and not (r.get("message") or "").startswith("["),
+          f"{st} {str(r.get('error') or r.get('message'))[:120]}")
+
+
 def main():
     os.makedirs(WORK, exist_ok=True)
     run = os.path.join(WORK, "run")
@@ -5333,6 +5474,7 @@ def main():
         t_pr5180_bars_cache_stats(run)
         t_pr5341_nightly_skip_key()
         t_pr7173_manual_minute_all()
+        t_pr9592_결제구분()
         t_pr221_kiwoom_settings_ui(run)
     finally:
         dash.terminate()
