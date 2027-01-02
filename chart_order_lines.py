@@ -14,7 +14,7 @@
     같은 가격을 다시 클릭하거나 매수·매도를 섞어 여러 번 클릭해도 각각 따로 유지·조작(호버/드래그/정정/[×] 삭제)된다.
   · #3743·#3745·#3747·#3750: 차트 바로 위 1줄 툴바 — 앞쪽 수량(주)/비율(%) 입력창 + 매수·매도·익절·손절
     드롭다운(±% 오프셋을 KRX 호가 단위로 스냅). 선택한 값으로 새 독립 라인이 추가된다(같은 가격·같은 방향 초안선은
-    중복 차단). #9741 긴급: 초안선을 드래그·이동·놓아도 가격만 바뀌고 실제 주문은 나가지 않는다 —
+    #9925~#9930: 중복 차단 대신 기존 초안선 수량에 합산). #9741 긴급: 초안선을 드래그·이동·놓아도 가격만 바뀌고 실제 주문은 나가지 않는다 —
     라벨의 [전송] 버튼 또는 선·라벨 더블클릭으로만 POST /api/manual_order 를 보낸다(#9755).
     익절은 조건부 예약주문 API 가 없어 지정가 매도 주문으로 전송한다(PR 본문에 한계 명시).
   · #5571·#5572(대표님 지시): 익절·손절 기준가 — 보유 중(qty > 0 · 유효 avg_price > 0)이면 매수평단가(avg_price),
@@ -249,6 +249,9 @@ body.col-oc-armed #chart,body.col-oc-armed #chartBox{cursor:cell!important}
 /* #5947·#5948·#5950: 선택 강조는 1px 굵기·선 종류(점선/실선)를 그대로 두고 노란색 색상만 바꾼다 — 형광 glow(box-shadow) 제거 · 라벨은 은은한 톤 강조 */
 .col-item.col-selected .col-tag{border-color:#ffd166;color:#fff8e1;background:linear-gradient(90deg,rgba(255,209,102,.16),rgba(13,17,23,.95) 66%)}
 .col-item.col-selected .col-line{border-top-color:#ffd166}
+/* #9925~#9930: 동일 가격 초안선 수량 합산 순간 해당 라인을 잠깐 강조(약 1.4초) — 1px 굵기·점선 유지, 색상만 강조 */
+.col-item.col-merge-flash .col-tag{border-color:#ffd166;color:#fff8e1;background:linear-gradient(90deg,rgba(255,209,102,.28),rgba(13,17,23,.95) 66%)}
+.col-item.col-merge-flash .col-line{border-top-color:#ffd166}
 .col-selchk{display:none;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;background:#ffd166;color:#1a1200;font-size:12px;font-weight:800;line-height:13px;flex:0 0 auto}
 .col-item.col-selected .col-selchk{display:inline-flex}
 .col-item.col-selected .col-selchk::before{content:"✓"}
@@ -338,6 +341,7 @@ const ChartOrderLines = (function(){
     nowFn: null,                      /* #5953: 테스트용 KST 시계 주입 훅(null 이면 Date.now()) — 새벽/장 종료 시각 검증 */
     armed: "",                        /* #5942: 원클릭 차트 주문 모드 — "" | "buy" | "sell" */
     oc: {x: 0, y: 0, price: 0, down: null},   /* #5942: 원클릭 모드 포인터 좌표·마지막 가격·좌클릭 판정 */
+    flashId: "", flashTimer: null,            /* #9925~#9930: 수량 합산 직후 잠깐 강조할 초안선 id·타이머 */
   };
   /* #5947·#5948·#5950·#5953: KST(UTC+9) 날짜·분 유틸과 시계 훅 — 테스트에서 다른 날·다른 시각을 주입할 수 있다 */
   const KST_OFF_MS = 9 * 60 * 60 * 1000;
@@ -373,12 +377,59 @@ const ChartOrderLines = (function(){
     }
     return null;
   }
+  /* #9925~#9930: 같은 종목·방향·가격의 초안선이 이미 있으면 중복 차단하지 않고 기존 초안선 수량에 합산한다.
+     합산은 화면 상태만 바꾼다 — 실제 주문(/api/manual_order·order_modify·order_cancel)은 절대 호출하지 않는다. */
+  function mergeDraftQty(d, addQty){
+    if (!d) return 0;
+    const add = Math.max(0, Math.floor(Number(addQty) || 0));
+    if (!(add > 0)) return 0;
+    d.qty = Math.max(0, Math.floor(Number(d.qty) || 0)) + add;
+    recalcDraftPct(d);
+    return add;
+  }
+  function mergeNoticeText(d){
+    return n(Math.round(Number(d && d.price) || 0)) + "원 초안 수량 합산 → "
+         + n(Math.max(0, Math.floor(Number(d && d.qty) || 0))) + "주";
+  }
+  /* #9925~#9930: 수량 합산 직후 해당 라인을 잠깐 강조한다(선택 상태 S.selected 와 별개 — 드래그 그룹에 섞이지 않음) */
+  function flashDraftLine(id, ms){
+    S.flashId = id || "";
+    if (S.flashTimer){ clearTimeout(S.flashTimer); S.flashTimer = null; }
+    const el = S.flashId ? itemEl(S.flashId) : null;
+    if (el && el.classList) el.classList.add("col-merge-flash");
+    if (S.flashId){
+      S.flashTimer = setTimeout(() => {
+        const cur = S.flashId; S.flashId = ""; S.flashTimer = null;
+        const e2 = cur ? itemEl(cur) : null;
+        if (e2 && e2.classList) e2.classList.remove("col-merge-flash");
+      }, ms || 1400);
+    }
+  }
+  /* #9925~#9930: 드래그로 가격이 같아진 초안선 등을 하나로 합친다 — keepId 선에 나머지 선 수량을 더하고 겹치는 선을 정리 */
+  function mergeDuplicateDrafts(code, side, price, keepId){
+    const key = draftDupKey(code, side, price);
+    const matches = S.drafts.filter(d => d && draftDupKey(d.code, d.side, d.price) === key);
+    if (matches.length < 2)
+      return {merged: false, added: 0, total: matches[0] ? Math.max(0, Math.floor(Number(matches[0].qty) || 0)) : 0,
+              id: matches[0] ? matches[0].id : "", price: Math.round(Number(price) || 0)};
+    const keep = (keepId && matches.find(d => d.id === keepId)) || matches[0];
+    let added = 0;
+    matches.forEach(d => {
+      if (d === keep) return;
+      added += Math.max(0, Math.floor(Number(d.qty) || 0));
+      removeDraft(d.id);
+      if (S.selected && S.selected.length) S.selected = S.selected.filter(x => x !== d.id);
+    });
+    if (added > 0){ keep.qty = Math.max(0, Math.floor(Number(keep.qty) || 0)) + added; recalcDraftPct(keep); }
+    return {merged: added > 0, added: added, total: Math.max(0, Math.floor(Number(keep.qty) || 0)),
+            id: keep.id, price: Math.round(Number(keep.price) || 0)};
+  }
   function addDraft(code, side, price, qty){
     const s = normSide(side);
     const px = Math.max(0, Math.round(Number(price) || 0));
     const dup = findDuplicateDraft(code, s, px);
-    if (dup){                         /* #9741: 동일 가격·동일 방향 초안선이 이미 있으면 새로 만들지 않고 기존 선 재사용 */
-      if (Number(qty) > 0) dup.qty = Math.max(1, Math.floor(Number(qty) || 0));
+    if (dup){                         /* #9925~#9930: 동일 가격·동일 방향 초안선이 이미 있으면 새로 만들지 않고 수량을 합산 */
+      dup._mergedAdd = mergeDraftQty(dup, qty);
       return dup;
     }
     const t0 = nowMs();               /* #5953: 초안 생성 시각(KST createdDate·createdAt) 기록 */
@@ -386,7 +437,7 @@ const ChartOrderLines = (function(){
                price: px,
                qty: Math.max(0, Math.floor(Number(qty) || 0)),
                kind: s, pct: null, pctWant: false, source: "book", needOrder: false,
-               createdAt: t0, createdDate: kstDateStr(t0)};
+               createdAt: t0, createdDate: kstDateStr(t0), _mergedAdd: 0};
     S.drafts.push(d);
     return d;
   }
@@ -448,7 +499,7 @@ const ChartOrderLines = (function(){
     const map = loadDraftMap();
     const list = Array.isArray(map[symU]) ? map[symU] : [];
     const out = [];
-    const seenDup = {};               /* #9741: 저장분에 남아 있던 동일 가격·동일 방향 중복 초안도 하나만 복원 */
+    const byKey = {};                 /* #9925~#9930: 저장본의 동일 가격·동일 방향 초안이 여러 개면 버리지 않고 수량을 합산해 1개 선으로 복원 */
     list.slice(-40).forEach(o => {
       if (!o || typeof o !== "object") return;
       const price = Math.round(Number(o.price) || 0);
@@ -456,19 +507,25 @@ const ChartOrderLines = (function(){
       if (!(price > 0) || !(qty > 0)) return;
       const side = normSide(o.side);
       const dupK = draftDupKey(symU, side, price);
-      if (seenDup[dupK]) return;
-      seenDup[dupK] = 1;
+      if (byKey[dupK]){
+        const prev = byKey[dupK];
+        prev.qty = Math.max(0, Math.floor(Number(prev.qty) || 0)) + qty;
+        prev.needOrder = prev.needOrder || !!o.needOrder;
+        return;
+      }
       const kind = (o.kind === "tp" || o.kind === "sl" || o.kind === "buy" || o.kind === "sell") ? o.kind : side;
       /* #5953: 생성 시각 메타가 없는 기존 저장분은 확인 시점(오늘) 날짜를 부여해 오삭제를 막는다 */
       let caMs = Number(o.createdAt);
       if (!(isFinite(caMs) && caMs > 0)) caMs = nowMs();
       const cdStr = (typeof o.createdDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.createdDate.trim()))
                     ? o.createdDate.trim() : kstDateStr(caMs);
-      out.push({id: nextDraftId(), code: symU, side: side, price: price, qty: qty, kind: kind,
+      const rec = {id: nextDraftId(), code: symU, side: side, price: price, qty: qty, kind: kind,
                 pct: (o.pct != null && isFinite(Number(o.pct))) ? Number(o.pct) : null,
                 pctWant: !!(o.pctWant || (o.pct != null && isFinite(Number(o.pct)))),
                 source: String(o.source || "book"), needOrder: !!o.needOrder,
-                createdAt: caMs, createdDate: cdStr});
+                createdAt: caMs, createdDate: cdStr};
+      byKey[dupK] = rec;
+      out.push(rec);
     });
     return out;
   }
@@ -1095,6 +1152,8 @@ const ChartOrderLines = (function(){
       /* #4719·#5947: 다중 선택 강조 — 1px 굵기 유지 · 노란색 테두리/색상만 변경 · ✓ 체크·aria-pressed (형광 glow 제거) */
       const selNow = isSelected(it.id);
       item.classList.toggle("col-selected", selNow);
+      /* #9925~#9930: 수량 합산 직후 잠깐 강조 */
+      item.classList.toggle("col-merge-flash", !!S.flashId && S.flashId === it.id);
       const tagSel = item.querySelector(".col-tag");
       if (tagSel) tagSel.setAttribute("aria-pressed", selNow ? "true" : "false");
       const badge = item.querySelector('[data-f="badge"]');
@@ -1643,7 +1702,14 @@ const ChartOrderLines = (function(){
       } else if (df){
         /* #9741 긴급: 초안선은 드래그·이동·놓기(pointerup/mouseup/touchend)로 절대 발주되지 않는다.
            가격·%만 갱신해 저장하고, 실제 주문은 라벨의 [전송] 버튼을 명시적으로 눌렀을 때만 submitDraft 가 보낸다. */
+        /* #9925~#9930: 드래그로 다른 초안선과 같은 종목·방향·가격이 되면 수량을 합산하고 선 1개만 남긴다(주문 API 0건). */
+        const mrg = mergeDuplicateDrafts(df.code, df.side, df.price, df.id);
         recalcDraftPct(df); saveDrafts(); paint(); position(); broadcastOrderLines("draft");
+        if (mrg && mrg.merged){
+          rebuild();
+          toast(mergeNoticeText(df));
+          flashDraftLine(mrg.id);
+        }
       }
     }
     if (d.kind === "pending"){
@@ -1690,6 +1756,15 @@ const ChartOrderLines = (function(){
       }
       skipped += 1;
     }
+    /* #9925~#9930: 일괄 이동으로 같은 종목·방향·가격이 된 초안선이 생기면 수량을 합산해 선 1개만 남긴다(주문 API 0건). */
+    let groupMerge = null;
+    ids.forEach(id => {
+      const dfm = draftById(id);
+      if (!dfm) return;
+      const mm = mergeDuplicateDrafts(dfm.code, dfm.side, dfm.price, dfm.id);
+      if (mm && mm.merged) groupMerge = mm;
+    });
+    if (groupMerge) rebuild();
     saveDrafts(); paint(); position();
     broadcastOrderLines("draft");
     const parts = ["일괄 이동 " + (delta > 0 ? "+" : "") + n(Math.round(delta)) + "원"];
@@ -1699,6 +1774,11 @@ const ChartOrderLines = (function(){
     if (!draftMoved && !mods && !fails) parts.push("변경 없음 " + n(skipped) + "건");
     const msg = parts.join(" · ");
     toast(msg, fails > 0);
+    if (groupMerge){
+      const gd = draftById(groupMerge.id);
+      toast(mergeNoticeText(gd || {price: groupMerge.price, qty: groupMerge.total}));
+      flashDraftLine(groupMerge.id);
+    }
   }
 
   /* ---------- 컨트롤 바 동작 ---------- */
@@ -1852,13 +1932,20 @@ const ChartOrderLines = (function(){
       const price = Math.round(Number(p.price) || 0);
       const qty = Math.max(1, Math.floor(Number(p.remaining || p.qty) || 0));
       const d = addDraft(code, side, price, qty);
+      const mergedAdd = Number(d._mergedAdd || 0);
       d.kind = side; d.source = "revert"; d.needOrder = true; d.pctWant = false;
       S.selected = S.selected.filter(x => x !== p.odno);
       S.pendingTemp = (S.pendingTemp || []).filter(x => String(x.odno || "") !== String(p.odno));
       await loadPending(true);
       rebuild();
       broadcastOrderLines("draft");
-      toast("미체결 주문을 취소하고 초안선으로 되돌렸습니다 · " + n(qty) + "주 · " + won(price));
+      if (mergedAdd > 0){
+        /* #9925~#9930: 같은 가격 초안선이 이미 있으면 버리지 않고 수량 합산 */
+        toast(mergeNoticeText(d));
+        flashDraftLine(d.id);
+      } else {
+        toast("미체결 주문을 취소하고 초안선으로 되돌렸습니다 · " + n(qty) + "주 · " + won(price));
+      }
       return true;
     } catch(e){
       /* 취소 실패 시 점선으로 바꾸지 않는다 — 실선 유지 + 사유 표시 */
@@ -2256,7 +2343,12 @@ const ChartOrderLines = (function(){
     const price = Math.round(Number((r && r.order && r.order.price) || (r && r.pending && r.pending.price) || (payload && payload.price) || d.price) || 0);
     const side = normSide((payload && payload.side) || d.side);
     const code = String((payload && payload.code) || d.code || chCode() || "").toUpperCase();
-    removeDraft(draftId);
+    /* #9925~#9930: 수량이 합산된 초안선이면 이번에 주문한 수량만 빼고 나머지 초안은 그대로 둔다 */
+    const pq = Math.floor(Number((payload && payload.qty) || 0) || 0);
+    const curQ = Math.max(0, Math.floor(Number(d.qty) || 0));
+    const ordered = Math.min(curQ, pq > 0 ? pq : qty);
+    if (ordered > 0 && curQ > ordered){ d.qty = curQ - ordered; saveDrafts(); }
+    else removeDraft(draftId);
     S.tempSeq += 1;
     const tid = "tmp" + S.tempSeq;
     S.pendingTemp.push({tid: tid, odno: odno, code: code, side: side, price: price, qty: qty,
@@ -2298,8 +2390,14 @@ const ChartOrderLines = (function(){
         replaceDraftWithTempPending(draftId, payload, pm, r, nm);
         rebuild();
       } else {
-        /* #3517·#3731: 실제 체결(가상 즉시 체결)·거부 시에만 임시 초안 라인을 제거한다 */
-        if (draftId) removeDraft(draftId);
+        /* #3517·#3731: 실제 체결(가상 즉시 체결)·거부 시에만 임시 초안 라인을 제거한다
+           #9925~#9930: 합산 초안선이면 이번 주문 수량만 제거하고 기존 초안 수량은 남긴다 */
+        const df = draftById(draftId);
+        const pq2 = Math.floor(Number((payload && payload.qty) || 0) || 0);
+        if (draftId && df && pq2 > 0 && Math.floor(Number(df.qty) || 0) > pq2){
+          df.qty = Math.floor(Number(df.qty) || 0) - pq2;
+          saveDrafts();
+        } else if (draftId) removeDraft(draftId);
         rebuild();
       }
       try { refresh(); } catch(e){}
@@ -2412,13 +2510,22 @@ const ChartOrderLines = (function(){
       toast(code + " 차트로 맞추고 주문선을 만듭니다");
       return;
     }
-    /* #3731·#3732: 호가 버튼을 클릭할 때마다 기존 라인을 덮어쓰지 않고 새 독립 라인(고유 id)을 멀티로 추가한다 */
+    /* #3731·#3732: 호가 버튼을 클릭할 때마다 기존 라인을 덮어쓰지 않고 새 독립 라인(고유 id)을 멀티로 추가한다
+       #9925~#9930: 같은 가격·같은 방향 초안선이 이미 있으면 그 선의 수량에 합산한다. */
     const d = addDraft(code, sideNow, px, qty);
+    const mergedAdd = Number(d._mergedAdd || 0);
     d.needOrder = true;               // #9741: 초안선 표시용 플래그(드래그로는 주문되지 않음 — [전송]/더블클릭만)
     if (cur && S.symbol !== cur) S.symbol = cur;
     rebuild();
     broadcastOrderLines("draft");
+    if (mergedAdd > 0){
+      toast(mergeNoticeText(d));
+      flashDraftLine(d.id);
+      /* #9925~#9930: 즉시 주문은 이번에 새로 넣은 수량만 보낸다(합산된 기존 초안까지 발주하지 않는다) */
+      d._orderQty = mergedAdd;
+    }
     if (instant) oneClickSubmit(d.id);
+    else if (mergedAdd > 0) delete d._orderQty;
   }
 
   /* #3517·#3532: 원클릭 HTS — 호가 가격을 클릭하면 그 가격에 바로 주문한다.
@@ -2429,11 +2536,14 @@ const ChartOrderLines = (function(){
     if (S.submitting[id]) return;               /* 💳 #9592 전송 중 중복 원클릭 발주 차단 */
     const code = String(d.code || chCode() || "").toUpperCase();
     if (!/^[0-9A-Z]{6}$/.test(code)) return;
-    let qty = Math.floor(Number(d.qty) || 0);
-    if (!(qty > 0)) { qty = 10; d.qty = qty; }
+    /* #9925~#9930: 합산된 초안선에서 이번 원클릭이 새로 넣은 수량만 주문하도록 _orderQty 로 구분한다 */
+    const oq = Math.floor(Number(d._orderQty) || 0);
+    if (d._orderQty != null) delete d._orderQty;
+    let qty = (oq > 0) ? oq : Math.floor(Number(d.qty) || 0);
+    if (!(qty > 0)) { qty = 10; if (!(oq > 0)) d.qty = qty; }
     const price = snapPrice(d.price);
     if (!(price > 0)) return;
-    d.price = price; d.qty = qty; paint(); position();
+    d.price = price; if (!(oq > 0)) d.qty = qty; paint(); position();
     let ex = null;
     try { ex = ordExecInfo(); } catch(e){ ex = null; }
     if (ex && ex.blockMsg){ toast(ex.blockMsg, true); return; }
@@ -2445,7 +2555,8 @@ const ChartOrderLines = (function(){
     if (side === "sell"){
       const cq = sellClampQty(code, qty);
       if (cq.avail <= 0){ toast(sellNoAvailTxt(cq), true); return; }
-      qty = cq.qty; d.qty = qty;                   // #4251·#4261: 가용 수량(보유 − 미체결 매도 합)으로 자동 맞춤
+      qty = cq.qty;
+      d.qty = (oq > 0) ? Math.max(0, Math.floor(Number(d.qty) || 0) - oq + qty) : qty;   // #4251·#4261: 가용 수량(보유 − 미체결 매도 합)으로 자동 맞춤 · #9925 합산 초안은 이번 주문분만 반영
     }
     const nm = (CH.data && CH.data.code === code && CH.data.name) || code;
     const payload = {mode: m, code: code, side: side, type: "limit", qty: qty, price: price};
@@ -2599,12 +2710,19 @@ const ChartOrderLines = (function(){
     const gmsg = lineBlockMsg(s, code, px, qty);
     if (gmsg){ toast(gmsg, true); return null; }
     const d = addDraft(code, s, px, qty);
+    const mergedAdd = Number(d._mergedAdd || 0);
     d.kind = s; d.source = "oneclick"; d.needOrder = true;
     const ref = liveRefPrice() || curPriceNow();
     d.pct = ref > 0 ? pctFromRef(px, ref) : null; d.pctWant = true;
     if (S.symbol !== code) S.symbol = code;
     rebuild();
     broadcastOrderLines("draft");
+    if (mergedAdd > 0){
+      /* #9925~#9930: 같은 가격 초안선이 있으면 수량 합산 · 이번 원클릭 주문은 새로 넣은 수량만 발주 */
+      toast(mergeNoticeText(d));
+      flashDraftLine(d.id);
+      d._orderQty = mergedAdd;
+    }
     oneClickSubmit(d.id);
     return d;
   }
@@ -2955,12 +3073,8 @@ const ChartOrderLines = (function(){
     if (!(qty > 0)) return;                       // 계산 불가 → 안내 토스트만, 기본 수량 fallback 없이 선을 만들지 않는다
     const gmQ = lineBlockMsg(kind, code, target, qty);
     if (gmQ){ toast(gmQ, true); return; }
-    const dupQ = findDuplicateDraft(code, kindSide(kind), target);   /* #9741: 같은 가격·같은 방향 초안선 중복 생성 차단 */
-    if (dupQ){
-      toast("같은 가격 · 같은 방향의 초안선이 이미 있습니다 — 기존 선을 끌어 가격을 옮겨 주세요");
-      return;
-    }
     const d = addDraft(code, kindSide(kind), target, qty);
+    const mergedAdd = Number(d._mergedAdd || 0);   /* #9925~#9930: 동일 가격·같은 방향 초안선이 있으면 수량 합산 */
     d.kind = kind; d.source = "quick"; d.needOrder = true;   // #9741: 초안 표시 플래그
     /* #3870·#5571·#5572: 라벨 % 는 드롭다운 선택값이 아니라 호가 스냅 후 가격의 실제 등락률 — 기준가는 익절·손절이면
        매수평단가(보유 중), 아니면 현재가. 드래그 재계산과 같은 헬퍼(pctFromRef).
@@ -2970,7 +3084,11 @@ const ChartOrderLines = (function(){
     rebuild();
     const basisMsg = (kind === "tp" || kind === "sl") ? (" · " + base.note) : "";
     broadcastOrderLines("draft");
-    if (kind === "sl"){
+    if (mergedAdd > 0){
+      /* #9925~#9930: 합산 안내 토스트 + 해당 라인 잠깐 강조 */
+      toast(mergeNoticeText(d));
+      flashDraftLine(d.id);
+    } else if (kind === "sl"){
       /* #3782: 손절은 계획선으로만 추가 — 즉시 매도(지정가 매도) 주문으로 이어지지 않는다 */
       toast("손절 " + pctTxt(d.pct) + " 계획선 추가 · " + n(qty) + "주 · " + won(target)
             + basisMsg + " (계획선) — " + SL_GUARD_MSG);
@@ -3086,9 +3204,19 @@ const ChartOrderLines = (function(){
       const ready = S.pendingDrafts.filter(pd => pd.code === sym);
       if (ready.length){
         S.pendingDrafts = S.pendingDrafts.filter(pd => pd.code !== sym);
-        const made = ready.map(pd => ({d: addDraft(sym, pd.side, pd.price, pd.qty), instant: !!pd.instant}));
+        const made = ready.map(pd => {
+          const dd = addDraft(sym, pd.side, pd.price, pd.qty);
+          return {d: dd, instant: !!pd.instant, mergedAdd: Number(dd._mergedAdd || 0)};   /* #9925~#9930: 합산 수량 기억 */
+        });
         made.forEach(m => { m.d.needOrder = true; });                     // #9741: 초안 표시 플래그(드래그 발주 없음)
         rebuild();
+        made.forEach(m => {
+          if (m.mergedAdd > 0){
+            toast(mergeNoticeText(m.d));
+            flashDraftLine(m.d.id);
+            if (m.instant) m.d._orderQty = m.mergedAdd;
+          }
+        });
         made.forEach(m => { if (m.instant) oneClickSubmit(m.d.id); });  // #3517: 다른 종목이었어도 차트 전환 직후 호가 클릭 주문을 보낸다
       }
     }

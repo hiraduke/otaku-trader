@@ -1497,13 +1497,14 @@ def t5_chart_order_lines():
               and "function quickKindTitle(k)" in js and "조건부 예약주문 아님" in js
               and "function fillQuickOptions(force){" in js and "try { fillQuickOptions(false); } catch(e){}" in js,
               "")
-        check("#3750·#9741 드롭다운 선택 — 고른 뒤 셀렉트는 즉시 플레이스홀더 복귀(t.value = \"\") · 같은 값 반복 선택은 동일 가격·같은 방향 중복 차단(toast) · 익절(초록)/손절(주황) 색 구분",
+        check("#3750·#9741·#9925 드롭다운 선택 — 고른 뒤 셀렉트는 즉시 플레이스홀더 복귀(t.value = \"\") · 같은 값 반복 선택은 동일 가격·같은 방향 초안선 수량 합산(mergeNoticeText·flashDraftLine) · 익절(초록)/손절(주황) 색 구분",
               't.value = "";' in js and "onQuickSelect(kind, Number(val));" in js
               and "d.kind = kind; d.source = \"quick\"; d.needOrder = true;" in js
               and "d.pct = pctFromRef(target, basePx);" in js
               and "const d = addDraft(code, kindSide(kind), target, qty);" in js
-              and "const dupQ = findDuplicateDraft(code, kindSide(kind), target);" in js
-              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" in js
+              and "const mergedAdd = Number(d._mergedAdd || 0);" in js
+              and "toast(mergeNoticeText(d));" in js and "flashDraftLine(d.id);" in js
+              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" not in js
               and "kindTxt(qk)" in js and "pctTxt(it.pct)" in js
               and "if (!(qty > 0)) return;" in js
               and ".col-item.kind-tp .col-line{border-top-color:rgba(99,224,174,.92)}" in css
@@ -2823,18 +2824,21 @@ def t5_chart_order_lines():
               q4["topDown"] == [q4["ids"][2], q4["ids"][1], q4["ids"][3], q4["ids"][0]]
               and not q4["overlaps"] and q4["inLayer"],
               str({"top": q4["topDown"], "ids": q4["ids"], "ov": q4["overlaps"]})[:300])
-        # #9741 같은 가격·같은 방향 반복 선택 → 새 라인을 만들지 않고 기존 선을 유지(중복 생성 차단)
+        # #9925~#9930 같은 가격·같은 방향 반복 선택 → 새 라인을 만들지 않고 기존 선 수량에 합산
         pg.select_option("#chartQuickSel_tp", value="2.0")
         time.sleep(0.3)
         rep = pg.evaluate("""(() => ({n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(d => d.id),
             uniq: new Set(ChartOrderLines.drafts().map(d => d.id)).size,
             tp: ChartOrderLines.drafts().filter(d => d.kind === 'tp').map(d => [d.price, d.qty, Math.round(d.pct * 10000) / 10000]),
             dom: document.querySelectorAll('#chartOrderLines .colq-draft').length,
+            flash: (() => { const it = document.querySelector('#chartOrderLines .col-item.col-merge-flash');
+                return it ? it.querySelector('.col-tag').innerText.replace(/\\n/g, ' ').trim() : ''; })(),
             selVal: document.getElementById('chartQuickSel_tp').value, toast: $('toast').innerText}))()""")
-        check("#3750·#9741 같은 가격·같은 방향 반복 선택 — 익절 +2.0%를 다시 골라도 중복 초안선을 만들지 않고 기존 1개 유지(총 4개) · 안내 토스트 · 셀렉트는 고른 뒤 바로 플레이스홀더",
+        check("#3750·#9741·#9925 같은 가격·같은 방향 반복 선택 — 익절 +2.0%를 다시 골라도 새 초안선 없이 기존 선 수량 합산(10주 → 20주 · 총 4개 유지) · '26,100원 초안 수량 합산 → 20주' 토스트 · 라인 잠깐 강조 · 셀렉트는 고른 뒤 바로 플레이스홀더",
               rep["n"] == 4 and rep["uniq"] == 4 and rep["dom"] == 4
-              and rep["tp"] == [[26100, 10, 1.9531]] and rep["selVal"] == ""
-              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" in rep["toast"], str(rep)[:320])
+              and rep["tp"] == [[26100, 20, 1.9531]] and rep["selVal"] == ""
+              and "26,100원 초안 수량 합산 → 20주" in rep["toast"]
+              and "[초안] 익절 20주 · 26,100" in rep["flash"], str(rep)[:340])
         # 왼쪽 버튼을 누르고 끄는 동안 0건 → 손을 떼는 순간(pointerup) 1건 (가상 연습)
         rel = pg.evaluate(r"""(() => {
             window.__qCalls = []; window.__qToasts = [];
@@ -12265,8 +12269,8 @@ def t27_period_click_tab_x_8973():
 
 
 def t28_draft_safety_9741_9755():
-    """#9741·#9742·#9755·#9738 — 초안선 드래그 안전(주문 0건) · 점선/실선 · 더블클릭 전환/취소 후 복귀 · 동일 가격 중복 차단 · 푸터 정리."""
-    print("\n[28] #9741·#9742·#9755·#9738 초안선 드래그 안전 · 점선/실선 · 더블클릭 전환·복귀 · 중복 차단 · 푸터")
+    """#9741·#9742·#9755·#9738·#9925~#9930 — 초안선 드래그 안전(주문 0건) · 점선/실선 · 더블클릭 전환/취소 후 복귀 · 동일 가격 수량 합산(저장본 복원·드래그 포함) · 푸터 정리."""
+    print("\n[28] #9741·#9742·#9755·#9738·#9925 초안선 드래그 안전 · 점선/실선 · 더블클릭 전환·복귀 · 동일 가격 수량 합산 · 푸터")
     try:
         import chart_order_lines as col
         js = col.order_lines_js()
@@ -12288,11 +12292,16 @@ def t28_draft_safety_9741_9755():
           ".col-line{position:absolute;left:0;right:0;top:0;height:0;border-top:1px dashed rgba(212,144,156,.88);pointer-events:none}" in css
           and ".col-item.col-pending .col-line{border-top-style:solid}" in css
           and ".col-send{" in css and ".col-item.sell .col-send{" in css, "")
-    check("#9741 정적 — 동일 가격·동일 방향 초안선 중복 차단(findDuplicateDraft·restoreDrafts 중복 정리) · 반복 선택·빠른 클릭 재사용",
+    check("#9925~#9930 정적 — 동일 가격·동일 방향 초안선은 중복 차단 대신 수량 합산(mergeDraftQty·mergeNoticeText·flashDraftLine·mergeDuplicateDrafts·restoreDrafts 합산) · 합산 안내 토스트 · 잠깐 강조 · 주문 API 경로 없음",
           "function draftDupKey(code, side, price){" in js and "function findDuplicateDraft(code, side, price){" in js
           and "const dup = findDuplicateDraft(code, s, px);" in js and "if (dup){" in js
-          and "if (seenDup[dupK]) return;" in js
-          and "const dupQ = findDuplicateDraft(code, kindSide(kind), target);" in js, "")
+          and "dup._mergedAdd = mergeDraftQty(dup, qty);" in js
+          and "function mergeNoticeText(d){" in js and "원 초안 수량 합산 → " in js
+          and "function flashDraftLine(id, ms){" in js and "col-merge-flash" in css
+          and "function mergeDuplicateDrafts(code, side, price, keepId){" in js
+          and "prev.qty = Math.max(0, Math.floor(Number(prev.qty) || 0)) + qty;" in js
+          and "const dupQ = findDuplicateDraft(code, kindSide(kind), target);" not in js
+          and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" not in js, "")
     check("#9738 정적 — 하단 푸터 옛 문구 '모의투자 전용 · 로컬 우선 (외부 접속은 비밀번호 잠금)' 삭제 · '오늘 계획(plan)…' 긴 안내문 → '오늘 매매 계획 없음' · 장외 상태줄 '가상 연습 종료 · 장외'",
           "모의투자 전용 · 로컬 우선" not in src and "오늘 계획(plan)" not in src
           and 'notices.append("오늘 매매 계획 없음")' in src
@@ -12354,13 +12363,22 @@ def t28_draft_safety_9741_9755():
         check("#9742·#9741 초안선 생성 — [초안] 매수 10주 · 25,100 라벨 · 선은 점선(dashed 1px) · 라벨 옆 명시적 [전송] 버튼 1개",
               q1["n"] == 1 and q1["price"] == 25100 and q1["style"] == "dashed" and q1["lw"] == "1px"
               and q1["tag"].startswith("[초안] 매수 10주 · 25,100") and q1["send"] == 1 and q1["sendTxt"] == "전송", str(q1)[:300])
+        # 2) #9925~#9930 같은 가격·같은 방향 초안선 추가 → 중복 차단하지 않고 기존 초안선 수량에 합산(10주 + 10주 = 20주)
+        _o0 = pg.evaluate("window.__t28.orders.length + window.__t28.modifies.length + window.__t28.cancels.length")
         pg.select_option("#chartQuickSel_buy", value="-2.0")
         time.sleep(0.35)
-        dup = pg.evaluate(r"""(() => ({n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(d => d.id),
-            dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length, toast: $('toast').innerText}))()""")
-        check("#9741 동일 가격·동일 방향 중복 생성 차단 — 같은 매수 -2.0%(25,100)를 다시 골라도 라인 1개 유지 · 안내 토스트",
-              dup["n"] == 1 and dup["ids"] == [q1["id"]] and dup["dom"] == 1
-              and "같은 가격 · 같은 방향의 초안선이 이미 있습니다" in dup["toast"], str(dup)[:260])
+        dup = pg.evaluate(r"""((id) => { const d = ChartOrderLines.drafts().find(x => x.id === id);
+            const it = document.querySelector('#chartOrderLines .col-item.col-draft');
+            return {n: ChartOrderLines.drafts().length, ids: ChartOrderLines.drafts().map(x => x.id), dq: d ? d.qty : null,
+                    dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    flash: it ? it.classList.contains('col-merge-flash') : false,
+                    o: window.__t28.orders.length + window.__t28.modifies.length + window.__t28.cancels.length,
+                    toast: $('toast').innerText}; })""", q1["id"])
+        check("#9925~#9930 동일 가격·동일 방향 초안선 추가 — 중복 차단 대신 기존 선 수량 합산(10주 + 10주 = 20주) · 선 1개·같은 id 유지 · 라벨 '[초안] 매수 20주 · 25,100' · '25,100원 초안 수량 합산 → 20주' 토스트 · 해당 라인 잠깐 강조 · 주문/정정/취소 API 0건",
+              dup["n"] == 1 and dup["ids"] == [q1["id"]] and dup["dq"] == 20 and dup["dom"] == 1
+              and dup["tag"].startswith("[초안] 매수 20주 · 25,100") and dup["flash"]
+              and dup["o"] == _o0 and "25,100원 초안 수량 합산 → 20주" in dup["toast"], str(dup)[:340])
         # 1) 점선 초안 드래그 → 가격만 이동, 주문 0건
         rect = pg.evaluate("""(id) => { const r = document.querySelector('#chartOrderLines .col-item[data-id="' + id + '"] .col-tag').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; }""", q1["id"])
         pg.mouse.move(rect["x"], rect["y"])
@@ -12398,11 +12416,11 @@ def t28_draft_safety_9741_9755():
                     tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
                     send: it ? it.querySelectorAll('.col-send').length : -1};
         }""", q1["id"])
-        check("#9755·#9742 초안 라벨 더블클릭 → 실선(실주문) 전환 — /api/manual_order 정확히 1건(끌어둔 가격·10주·buy·dry) · 초안 사라지고 미체결 선(실선 solid 1px) 표시 · 미체결 선에는 [전송] 버튼 없음",
-              len(conv["orders"]) == 1 and conv["orders"][0].get("side") == "buy" and conv["orders"][0].get("qty") == 10
+        check("#9755·#9742 초안 라벨 더블클릭 → 실선(실주문) 전환 — /api/manual_order 정확히 1건(끌어둔 가격·합산된 20주·buy·dry) · 초안 사라지고 미체결 선(실선 solid 1px) 표시 · 미체결 선에는 [전송] 버튼 없음",
+              len(conv["orders"]) == 1 and conv["orders"][0].get("side") == "buy" and conv["orders"][0].get("qty") == 20
               and conv["orders"][0].get("price") == dragged_price and conv["orders"][0].get("mode") == "dry"
               and conv["draftGone"] and conv["drafts"] == 0 and conv["pending"] == 1 and conv["p"] and conv["p"]["price"] == dragged_price
-              and conv["style"] == "solid" and conv["lw"] == "1px" and conv["tag"].startswith("미체결 매수 10주 · ")
+              and conv["style"] == "solid" and conv["lw"] == "1px" and conv["tag"].startswith("미체결 매수 20주 · ")
               and conv["send"] == 0, str(conv)[:420])
         # 3) 실선 → 점선 복귀: 주문 취소 실패 시 실선 유지 + 사유 표시(절대 점선으로 바꾸지 않음)
         pend_id = (conv["p"] or {}).get("odno") or ""
@@ -12431,10 +12449,10 @@ def t28_draft_safety_9741_9755():
                     d: d ? {side: d.side, price: d.price, qty: d.qty} : null, style: cs && cs.borderTopStyle,
                     tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
                     send: it ? it.querySelectorAll('.col-send').length : 0, toast: $('toast').innerText}; }""", pend_id)
-        check("#9755 실선 더블클릭 → 주문 취소 성공 확인 후 점선(초안) 복귀 — /api/order_cancel 1건(같은 주문번호) · 미체결 0 · 초안 1개(같은 가격·10주·점선 dashed) · [전송] 버튼 복귀",
+        check("#9755 실선 더블클릭 → 주문 취소 성공 확인 후 점선(초안) 복귀 — /api/order_cancel 1건(같은 주문번호) · 미체결 0 · 초안 1개(같은 가격·20주·점선 dashed) · [전송] 버튼 복귀",
               len(rv["cancels"]) == 1 and rv["cancels"][0].get("odno") == pend_id and rv["pending"] == 0
-              and rv["drafts"] == 1 and rv["d"] and rv["d"]["price"] == dragged_price and rv["d"]["qty"] == 10
-              and rv["d"]["side"] == "buy" and rv["style"] == "dashed" and rv["tag"].startswith("[초안] 매수 10주 · ")
+              and rv["drafts"] == 1 and rv["d"] and rv["d"]["price"] == dragged_price and rv["d"]["qty"] == 20
+              and rv["d"]["side"] == "buy" and rv["style"] == "dashed" and rv["tag"].startswith("[초안] 매수 20주 · ")
               and rv["send"] == 1 and "초안선으로 되돌렸습니다" in rv["toast"], str(rv)[:420])
         # 5) 선 본체(.col-hit) 더블클릭도 라벨 박스와 동일하게 전환
         hitr = pg.evaluate(r"""() => { const it = document.querySelector('#chartOrderLines .col-item.col-draft'); if (!it) return null;
@@ -12459,7 +12477,93 @@ def t28_draft_safety_9741_9755():
         })()""")
         check("#9738 하단 푸터 — 옛 문구 '모의투자 전용 · 로컬 우선' 삭제 · 장외 상태줄은 '가상 연습 종료 · 장외'로 짧게",
               ft["hint"] == "가상 연습 종료 · 장외" and not ft["foot"] and not ft["old"], str(ft)[:240])
-        check("#9741·#9742·#9755 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
+        # 7) #9925~#9930 수량 합산 예시 — 매수 10주 + 같은 가격 5주 = 15주, 1개 선 유지 · 주문 API 0건
+        _o1 = pg.evaluate("window.__t28.orders.length + window.__t28.modifies.length + window.__t28.cancels.length")
+        pg.evaluate("""(() => {
+            for (let k = 0; k < 20; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); }
+            ORD.side = 'buy'; updateOrderForm();
+            const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+            const ps = document.getElementById('chartQuickPct'); ps.value = ''; ps.dispatchEvent(new Event('change', {bubbles: true}));
+            ChartOrderLines._fillQuick(true);
+        })()""")
+        time.sleep(0.3)
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.3)
+        pg.evaluate("""(() => { const i = document.getElementById('chartQuickVal');
+            i.value = '5'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true})); })()""")
+        time.sleep(0.15)
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.35)
+        mg = pg.evaluate(r"""(() => { const ds = ChartOrderLines.drafts();
+            const it = document.querySelector('#chartOrderLines .col-item.col-draft');
+            return {n: ds.length, d: ds[0] ? [ds[0].side, ds[0].price, ds[0].qty] : null,
+                    dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    flash: it ? it.classList.contains('col-merge-flash') : false,
+                    o: window.__t28.orders.length + window.__t28.modifies.length + window.__t28.cancels.length,
+                    toast: $('toast').innerText}; })()""")
+        check("#9925~#9930 동일 가격 초안 추가 예시(10주 + 5주 = 15주) — 선 1개 유지·수량 15주 합산 · 라벨 '[초안] 매수 15주 · 25,350' · '25,350원 초안 수량 합산 → 15주' 토스트 · 라인 잠깐 강조 · 주문/정정/취소 API 0건",
+              mg["n"] == 1 and mg["d"] == ["buy", 25350, 15] and mg["dom"] == 1
+              and mg["tag"].startswith("[초안] 매수 15주 · 25,350") and mg["flash"]
+              and mg["o"] == _o1 and "25,350원 초안 수량 합산 → 15주" in mg["toast"], str(mg)[:340])
+        # 8) #9925~#9930 드래그로 다른 초안선 가격과 같아진 경우 — 수량 합산 후 선 1개만 남김 · 주문 API 0건
+        _o2 = pg.evaluate("window.__t28.orders.length + window.__t28.modifies.length + window.__t28.cancels.length")
+        pg.evaluate("""(() => {
+            for (let k = 0; k < 20; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); }
+            const i = document.getElementById('chartQuickVal');
+            i.value = '10'; i.dispatchEvent(new Event('input', {bubbles: true})); i.dispatchEvent(new Event('change', {bubbles: true}));
+        })()""")
+        time.sleep(0.25)
+        pg.select_option("#chartQuickSel_buy", value="-1.0")
+        time.sleep(0.3)
+        pg.select_option("#chartQuickSel_buy", value="-2.0")
+        time.sleep(0.3)
+        dragm = pg.evaluate("""(() => {
+            const ds = ChartOrderLines.drafts().filter(d => d.side === 'buy');
+            const a = ds.find(d => d.price === 25100), b = ds.find(d => d.price === 25350);
+            const el = document.querySelector('#chartOrderLines .col-item[data-id="' + a.id + '"] .col-tag');
+            const r = el.getBoundingClientRect();
+            return {id: a.id, other: b.id, x: r.x + r.width / 2, y: r.y + r.height / 2,
+                    dy: CH._geom.yFor(25350) - CH._geom.yFor(a.price), n0: ds.length};
+        })()""")
+        pg.mouse.move(dragm["x"], dragm["y"])
+        time.sleep(0.2)
+        pg.mouse.down()
+        pg.mouse.move(dragm["x"], dragm["y"] + dragm["dy"], steps=8)
+        time.sleep(0.15)
+        pg.mouse.up()
+        time.sleep(0.6)
+        dgm = pg.evaluate(r"""(m) => { const ds = ChartOrderLines.drafts();
+            const it = document.querySelector('#chartOrderLines .col-item.col-draft');
+            return {n: ds.length, d: ds[0] ? [ds[0].id, ds[0].side, ds[0].price, ds[0].qty] : null,
+                    otherGone: !ds.some(x => x.id === m.other), dom: document.querySelectorAll('#chartOrderLines .col-item.col-draft').length,
+                    tag: it ? it.querySelector('.col-tag').innerText.replace(/\n/g, ' ').trim() : '',
+                    flash: it ? it.classList.contains('col-merge-flash') : false,
+                    o: window.__t28.orders.length + window.__t28.modifies.length + window.__t28.cancels.length,
+                    toast: $('toast').innerText}; }""", dragm)
+        check("#9925~#9930 드래그로 같은 종목·방향·가격이 된 초안선 — 드래그한 선 1개만 남기고 수량 합산(10주 + 10주 = 20주 · 25,350) · 다른 선 제거 · '25,350원 초안 수량 합산 → 20주' 토스트 · 잠깐 강조 · 주문/정정/취소 API 0건",
+              dragm["n0"] == 2 and dgm["n"] == 1 and dgm["d"] == [dragm["id"], "buy", 25350, 20]
+              and dgm["otherGone"] and dgm["dom"] == 1
+              and dgm["tag"].startswith("[초안] 매수 20주 · 25,350") and dgm["flash"]
+              and dgm["o"] == _o2 and "25,350원 초안 수량 합산 → 20주" in dgm["toast"], str(dgm)[:340])
+        # 9) #9925~#9930 restoreDrafts — 저장본에 같은 가격·방향 초안이 여러 개면 버리지 않고 수량 합산해 1개 선으로 복원
+        rst = pg.evaluate("""(() => {
+            for (let k = 0; k < 20; k++){ const b = document.querySelector('#chartOrderLines .col-item.col-draft [data-act="close"]'); if (!b) break; b.click(); }
+            localStorage.setItem('kisDashOrderLineDrafts', JSON.stringify({'005930': [
+                {side:'buy', price:25300, qty:10, kind:'buy', pct:null, pctWant:false, source:'quick', needOrder:true, createdAt: 1798600000000, createdDate:'2026-12-30'},
+                {side:'buy', price:25300, qty:5, kind:'buy', pct:null, pctWant:false, source:'quick', needOrder:true, createdAt: 1798600001000, createdDate:'2026-12-30'},
+                {side:'buy', price:25400, qty:2, kind:'buy', pct:null, pctWant:false, source:'quick', needOrder:true, createdAt: 1798600002000, createdDate:'2026-12-30'}
+            ]}));
+            ChartOrderLines.reloadFromPeers('test');
+            const ds = ChartOrderLines.drafts();
+            return {n: ds.length, rows: ds.map(d => [d.side, d.price, d.qty]).sort((a, b) => a[1] - b[1])};
+        })()""")
+        check("#9925~#9930 restoreDrafts 저장본 복원 — 같은 가격·방향 중복 저장분(10주·5주)을 버리지 않고 수량 합산해 1개 선(15주)으로 복원 · 다른 가격 선은 그대로",
+              rst["n"] == 2 and rst["rows"] == [["buy", 25300, 15], ["buy", 25400, 2]], str(rst)[:240])
+        pg.evaluate("""(() => { localStorage.removeItem('kisDashOrderLineDrafts'); ChartOrderLines.reloadFromPeers('test'); })()""")
+        time.sleep(0.25)
+        check("#9741·#9742·#9755·#9925 Playwright 페이지 오류 0건", not errs, str(errs[:3])[:200])
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
